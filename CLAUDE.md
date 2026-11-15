@@ -41,6 +41,7 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/hull_shape.gd`: the shape of the hull (geometry only, no forces).
 - `scripts/ship.gd`: the ship; adds up the forces and hands them to Godot.
 - `scripts/sailor.gd`: one sailor walking on the deck.
+- `scripts/leak.gd`: one leak (a hole in the hull) and its patching.
 - `scripts/main.gd`: the game scene, controls and on-screen readout.
 - `tests/run_tests.gd`: the headless tests.
 

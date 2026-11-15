@@ -10,4 +10,5 @@ Needs Godot 4.7.2 stable (Linux).
 
 Controls: gamepads 1-4 move sailors 1-4 (left stick or d-pad).
 Keyboard: arrow keys or WASD move one sailor, Tab switches to the next sailor.
-Temporary test keys: hold F to pour water into the ship, hold E to take it out.
+Patch a leak (red post): stand next to it and hold Space, or A on the gamepad.
+Temporary test keys: L makes a leak now, hold E to take water out.

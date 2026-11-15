@@ -22,6 +22,28 @@ static func buoyant_force(submerged_volume: float, water_density: float, gravity
 	return Vector3(0.0, displaced_mass(submerged_volume, water_density) * gravity, 0.0)
 
 
+## Law: Torricelli's law. Water runs out of (or into) a hole with the speed it
+## would get by falling from the height of the water above the hole:
+## v = sqrt(2 * g * h). `head` is that height h in metres.
+static func torricelli_speed(head: float, gravity: float) -> float:
+	return sqrt(2.0 * gravity * maxf(head, 0.0))
+
+
+## Law: Torricelli's law for the flow through a hole, Q = C * A * sqrt(2 g h),
+## in cubic metres per second. A is the area of the hole and C the discharge
+## coefficient of the hole. The head h is the height difference between the
+## water surface on the outside and whatever is on the inside of the hole:
+## the hole itself when it is dry inside, or the inside water surface when
+## that covers the hole. Positive = water comes in. If the inside water
+## stands higher than the outside water, the same law makes it run out.
+static func hole_inflow(hole_area: float, discharge_coefficient: float, outside_level: float,
+		inside_level: float, hole_height: float, gravity: float) -> float:
+	var outside := maxf(outside_level, hole_height)
+	var inside := maxf(inside_level, hole_height)
+	var head := outside - inside
+	return signf(head) * discharge_coefficient * hole_area * torricelli_speed(absf(head), gravity)
+
+
 ## Geometry (not a force law): which part of a small cell lies under a flat
 ## water surface. 0 = fully dry, 1 = fully under water. The cell is treated as
 ## upright, which is accurate when cells are small.

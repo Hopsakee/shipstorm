@@ -10,6 +10,8 @@ var keyboard_sailor := 0
 var _readout: Label
 var _bar: ProgressBar
 var _bar_text: Label
+var _leak_clock := 0.0
+var _random := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
@@ -22,9 +24,18 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	for i in ship.sailors.size():
 		ship.sailors[i].walk(_input_direction(i), delta)
-	# Temporary test keys, until leaks and bailing exist: F pours water in, E takes it out.
-	if Input.is_physical_key_pressed(KEY_F):
-		ship.add_water(Tuning.TEST_KEY_WATER_RATE * delta)
+	# Patching: a sailor next to a leak holds the patch button.
+	var holding := []
+	for i in ship.sailors.size():
+		holding.append(_patch_button_held(i))
+	ship.patch_leaks(holding, delta)
+	# A new leak appears at a steady pace (the storm timer will speed this up later).
+	_leak_clock += delta
+	if _leak_clock >= Tuning.LEAK_SPAWN_SECONDS:
+		_leak_clock = 0.0
+		if ship.leaks.size() < Tuning.LEAK_MAX_COUNT:
+			spawn_leak()
+	# Temporary test key, until bailing exists: E takes water out.
 	if Input.is_physical_key_pressed(KEY_E):
 		ship.add_water(-Tuning.TEST_KEY_WATER_RATE * delta)
 
@@ -39,6 +50,23 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo \
 			and event.physical_keycode == KEY_TAB:
 		switch_keyboard_sailor()
+	# Temporary test key: L makes a leak right now.
+	if event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode == KEY_L:
+		spawn_leak()
+
+
+## Makes a new leak at a random spot that the sailors can reach.
+func spawn_leak():
+	var limit: Vector2 = ship.sailors[0].walk_limit()
+	return ship.add_leak(Vector2(_random.randf_range(-limit.x, limit.x),
+		_random.randf_range(-limit.y, limit.y)))
+
+
+## Patch button: A on gamepad i for sailor i, Space for the keyboard sailor.
+func _patch_button_held(index: int) -> bool:
+	return Input.is_joy_button_pressed(index, JOY_BUTTON_A) \
+		or (index == keyboard_sailor and Input.is_physical_key_pressed(KEY_SPACE))
 
 
 ## Tab key: hand the keyboard to the next sailor.
@@ -91,7 +119,14 @@ func readout_text() -> String:
 			ship.displaced_water_mass, ship.total_mass()] \
 		+ "Keyboard controls sailor %d (white ball). Tab = next sailor.\n" % (keyboard_sailor + 1) \
 		+ "Move: arrow keys or WASD. Gamepads 1-4 move sailors 1-4 (left stick or d-pad).\n" \
-		+ "Test keys: hold F to pour water into the ship, hold E to take it out."
+		+ "Patch a leak (red post): stand next to it and hold Space, or A on the gamepad.\n" \
+		+ "Test keys: L makes a leak now, hold E to take water out.\n" \
+		+ leak_text()
+
+
+func leak_text() -> String:
+	return "Open leaks: %d, letting in %.1f litres per second" % [
+		ship.leaks.size(), ship.leak_inflow * 1000.0]
 
 
 ## The water bar: 0 = dry ship, 1 = full to the brim.

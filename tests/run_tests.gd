@@ -7,6 +7,7 @@ const Tuning = preload("res://scripts/tuning.gd")
 const Ship = preload("res://scripts/ship.gd")
 const Sailor = preload("res://scripts/sailor.gd")
 const HullShape = preload("res://scripts/hull_shape.gd")
+const Leak = preload("res://scripts/leak.gd")
 const Main = preload("res://scenes/main.tscn")
 
 const SETTLE_SECONDS := 60.0     # every case runs this long, far more than the ship needs to calm down
@@ -168,8 +169,139 @@ func _run() -> void:
 	_check("after taking out far too much: %.3f m3 inside" % game.ship.water_volume, game.ship.water_volume == 0.0)
 	game.free()
 
+	await _leak_tests()
+
 	print("\n%s" % ("ALL TESTS PASSED" if _failures == 0 else "%d TEST(S) FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
+
+
+func _run_seconds(seconds: float) -> void:
+	for step in int(seconds * Engine.physics_ticks_per_second):
+		await physics_frame
+
+
+## Depth of a leak's hole below the sea surface, in metres (negative = above the water).
+func _hole_depth(ship: RigidBody3D, leak) -> float:
+	return Tuning.WATER_LEVEL - (ship.global_transform * leak.position).y
+
+
+## Torricelli's law worked out by hand in the test, independent of the game code.
+func _torricelli_litres_per_second(depth: float) -> float:
+	if depth <= 0.0:
+		return 0.0
+	return 1000.0 * Tuning.LEAK_DISCHARGE_COEFFICIENT * PI * Tuning.LEAK_HOLE_RADIUS \
+		* Tuning.LEAK_HOLE_RADIUS * sqrt(2.0 * Tuning.GRAVITY * depth)
+
+
+func _leak_tests() -> void:
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	print("\nTEST 12: a leak lets water in by Torricelli's law (hole %.0f cm across)" % (
+		Tuning.LEAK_HOLE_RADIUS * 200.0))
+	var ship: RigidBody3D = Ship.new()
+	root.add_child(ship)
+	for i in 4:
+		ship.sailors[i].place(Vector2(0.0, _rows[i]))
+	await _run_seconds(20.0)
+	var middle = ship.add_leak(Vector2(0.0, 0.0))
+	var edge = ship.add_leak(Vector2(_side, 0.0))
+	var flow_middle: float = ship.leak_flow(middle) * 1000.0
+	var flow_edge: float = ship.leak_flow(edge) * 1000.0
+	print("  dry level ship, hole in the middle: %.3f m under the sea, water enters at %.2f m/s, %.3f litres per second" % [
+		_hole_depth(ship, middle), sqrt(2.0 * Tuning.GRAVITY * _hole_depth(ship, middle)), flow_middle])
+	_check("matches the law worked out by hand (%.3f litres per second)" % _torricelli_litres_per_second(_hole_depth(ship, middle)),
+		absf(flow_middle - _torricelli_litres_per_second(_hole_depth(ship, middle))) < 1e-3 and flow_middle > 1.0)
+	print("  hole %.1f m to the side, where the hull bottom is higher: %.3f m under the sea, %.3f litres per second" % [
+		_side, _hole_depth(ship, edge), flow_edge])
+	_check("a hole that sits less deep lets in less water, and matches the law (%.3f)" % _torricelli_litres_per_second(_hole_depth(ship, edge)),
+		flow_edge < flow_middle and absf(flow_edge - _torricelli_litres_per_second(_hole_depth(ship, edge))) < 1e-3)
+	ship.free()
+
+	print("\nTEST 13: a ship that lies deeper leaks faster; a hole above the water does not leak")
+	var flows := {}
+	for crew_side in [-_side, 0.0, _side]:
+		ship = Ship.new()
+		root.add_child(ship)
+		for i in 4:
+			ship.sailors[i].place(Vector2(crew_side, _rows[i]))
+		await _run_seconds(40.0)
+		var hole = ship.add_leak(Vector2(_side, 0.0))
+		flows[crew_side] = ship.leak_flow(hole) * 1000.0
+		print("  hole on the right, crew at %+.1f m: heel %+.2f degrees, hole %+.3f m under the sea, %.3f litres per second" % [
+			crew_side, ship.heel_degrees(), _hole_depth(ship, hole), flows[crew_side]])
+		_check("matches the law worked out by hand", absf(flows[crew_side] - _torricelli_litres_per_second(_hole_depth(ship, hole))) < 1e-3)
+		ship.free()
+	_check("crew on the hole's side pushes it deeper: more water comes in", flows[_side] > flows[0.0] + 1.0)
+	_check("crew on the other side lifts the hole out of the water: nothing comes in", flows[-_side] == 0.0)
+
+	print("\nTEST 14: a leak adds water until it is patched")
+	ship = Ship.new()
+	root.add_child(ship)
+	for i in 4:
+		ship.sailors[i].place(Vector2(0.0, _rows[i]))
+	await _run_seconds(5.0)
+	ship.add_leak(Vector2(0.0, 0.0))
+	var poured := 0.0
+	for step in int(100.0 / dt):
+		await physics_frame
+		poured += ship.leak_inflow * dt
+		if step % int(25.0 / dt) == 0:
+			print("  %3d s after the hole appeared: %.1f litres inside, coming in at %.3f litres per second" % [
+				roundi(step * dt), ship.water_volume * 1000.0, ship.leak_inflow * 1000.0])
+	print("  after 100 s: %.1f litres inside, still coming in at %.3f litres per second, draft %.3f m" % [
+		ship.water_volume * 1000.0, ship.leak_inflow * 1000.0, ship.draft()])
+	_check("the water inside is exactly what came through the hole (%.3f vs %.3f litres)" % [
+		ship.water_volume * 1000.0, poured * 1000.0], absf(ship.water_volume - poured) < 1e-4 and poured > 0.1)
+	# Sailor 1 stands far from the leak and holds the button: nothing happens.
+	ship.sailors[0].place(Vector2(0.0, 3.0))
+	for step in 180:
+		ship.patch_leaks([true, false, false, false], dt)
+	_check("holding the button %.1f m away from the leak does nothing" % 3.0, ship.leaks.size() == 1)
+	# Sailor 1 walks to the leak, holds for 1 second and lets go.
+	ship.sailors[0].place(Vector2(0.3, 0.0))
+	for step in 60:
+		ship.patch_leaks([true, false, false, false], dt)
+	var halfway: float = ship.leaks[0].patch_seconds
+	ship.patch_leaks([false, false, false, false], dt)
+	_check("holding for %.1f s is not enough, and letting go starts over (progress back to %.1f s)" % [
+		halfway, ship.leaks[0].patch_seconds], ship.leaks.size() == 1 and ship.leaks[0].patch_seconds == 0.0)
+	var held := 0.0
+	while ship.leaks.size() > 0 and held < 10.0:
+		ship.patch_leaks([true, false, false, false], dt)
+		held += dt
+	_check("holding for %.2f s patches the leak (set to %.1f s)" % [held, Tuning.LEAK_PATCH_SECONDS],
+		ship.leaks.size() == 0 and absf(held - Tuning.LEAK_PATCH_SECONDS) < 0.05)
+	var before: float = ship.water_volume
+	await _run_seconds(60.0)
+	_check("after patching no more water comes in (%.3f litres per second, %.1f litres stay inside)" % [
+		ship.leak_inflow * 1000.0, ship.water_volume * 1000.0],
+		ship.leak_inflow == 0.0 and ship.water_volume == before)
+	_check("the ship floats in balance again: water pushed aside %.3f kg vs total mass %.3f kg" % [
+		ship.displaced_water_mass, ship.total_mass()],
+		absf(ship.displaced_water_mass - ship.total_mass()) < MASS_TOLERANCE_KG)
+	ship.free()
+
+	print("\nTEST 15: in the game, leaks appear by themselves at reachable spots")
+	var game = Main.instantiate()
+	root.add_child(game)
+	await physics_frame
+	_check("the game starts without leaks", game.ship.leaks.size() == 0)
+	await _run_seconds(Tuning.LEAK_SPAWN_SECONDS + 0.5)
+	_check("after %.0f s there is %d leak; readout says '%s'" % [
+		Tuning.LEAK_SPAWN_SECONDS, game.ship.leaks.size(), game.leak_text()], game.ship.leaks.size() == 1)
+	var limit := Sailor.walk_limit()
+	var reachable := true
+	for i in 200:
+		var leak = game.spawn_leak()
+		if absf(leak.deck_position.x) > limit.x or absf(leak.deck_position.y) > limit.y:
+			reachable = false
+		if game.ship.leaks.size() > Tuning.LEAK_MAX_COUNT:
+			game.ship.leaks.erase(leak)
+			leak.free()
+	_check("200 random leaks all lie where a sailor can walk", reachable)
+	await _run_seconds(Tuning.LEAK_SPAWN_SECONDS + 0.5)
+	_check("no new leak appears while %d are open (now %d)" % [Tuning.LEAK_MAX_COUNT, game.ship.leaks.size()],
+		game.ship.leaks.size() == Tuning.LEAK_MAX_COUNT)
+	game.free()
 
 
 ## Builds a fresh ship, puts sailor i at sideways spot spots[i], and runs the

@@ -8,6 +8,7 @@ extends RigidBody3D
 ##   - the braking of the water on every wet hull cell (damping),
 ##   - the weight of the water inside the hull, which lies level and so
 ##     gathers on the low side (hydrostatic equilibrium).
+## Leaks let water in through holes in the hull (Torricelli's law).
 ## Floating, heeling and righting follow from these; there is no separate
 ## stability formula.
 
@@ -15,8 +16,13 @@ const Tuning = preload("res://scripts/tuning.gd")
 const Laws = preload("res://scripts/physics_laws.gd")
 const HullShape = preload("res://scripts/hull_shape.gd")
 const Sailor = preload("res://scripts/sailor.gd")
+const Leak = preload("res://scripts/leak.gd")
 
 var sailors: Array = []
+## The open leaks.
+var leaks: Array = []
+## Water coming in through all leaks together right now, in m^3 per second.
+var leak_inflow := 0.0
 ## Mass of the water the hull pushes aside right now (kg). Updated every physics step.
 var displaced_water_mass := 0.0
 ## Water inside the hull, in cubic metres (1 m^3 = 1000 litres = 1000 kg).
@@ -119,7 +125,50 @@ func water_fill_fraction() -> float:
 	return water_volume / _capacity
 
 
-func _physics_process(_delta: float) -> void:
+## Makes a new hole in the hull bottom at a spot in the ship
+## (x = metres to starboard, y = metres towards the stern).
+func add_leak(spot: Vector2):
+	var leak := Leak.new()
+	leak.setup(spot)
+	add_child(leak)
+	leaks.append(leak)
+	return leak
+
+
+## One time step of patching. `holding[i]` says whether sailor i holds the
+## patch button. A leak is worked on when such a sailor stands within reach.
+## Patched leaks disappear. Returns how many leaks were patched this step.
+func patch_leaks(holding: Array, delta: float) -> int:
+	var patched := 0
+	for leak in leaks.duplicate():
+		var worked_on := false
+		for i in sailors.size():
+			if holding[i] and sailors[i].deck_position.distance_to(leak.deck_position) \
+					<= Tuning.LEAK_PATCH_REACH:
+				worked_on = true
+		if leak.patch_step(worked_on, delta):
+			leaks.erase(leak)
+			leak.queue_free()
+			patched += 1
+	return patched
+
+
+## Water coming in through one leak right now, in m^3 per second (Torricelli).
+func leak_flow(leak) -> float:
+	var hole_height: float = (global_transform * leak.position).y
+	var inside_level := -INF
+	if water_volume > 0.0:
+		inside_level = global_position.y + _surface_height
+	return Laws.hole_inflow(Leak.hole_area(), Tuning.LEAK_DISCHARGE_COEFFICIENT,
+		Tuning.WATER_LEVEL, inside_level, hole_height, Tuning.GRAVITY)
+
+
+func _physics_process(delta: float) -> void:
+	# Leaks: water runs in through every hole that lies below the sea surface.
+	leak_inflow = 0.0
+	for leak in leaks:
+		leak_inflow += leak_flow(leak)
+	add_water(leak_inflow * delta)
 	var basis := global_transform.basis
 	# Weight of the hull, acting at the hull's centre of mass.
 	var force := Laws.weight_force(Tuning.HULL_MASS, Tuning.GRAVITY)
