@@ -31,19 +31,31 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 
 ## How to run
 
-- Tests: `./run_tests.sh` (exit code 0 means all passed; takes a bit over a minute).
+- Tests: `./run_tests.sh` (exit code 0 means all passed; takes about five minutes).
+- Bot playtests: `./run_playtests.sh 3` lets bot crews play whole games without
+  graphics and prints one line per game (how it ended, how long it took, how
+  the water level developed). Use it to check balance after tuning changes.
 - Game: `godot --path .` from the repository folder.
 
 ## Where things are
 
-- `scripts/tuning.gd`: every tuning value.
+- `scripts/tuning.gd`: every tuning value and every text shown on screen.
 - `scripts/physics_laws.gd`: every physics formula, each named after its law.
 - `scripts/hull_shape.gd`: the shape of the hull (geometry only, no forces).
+- `scripts/sea.gd`: the sea surface with its travelling wave.
 - `scripts/ship.gd`: the ship; adds up the forces and hands them to Godot.
-- `scripts/sailor.gd`: one sailor walking on the deck.
+- `scripts/sailor.gd`: one sailor walking in the ship.
 - `scripts/leak.gd`: one leak (a hole in the hull) and its patching.
-- `scripts/main.gd`: the game scene, controls and on-screen readout.
+- `scripts/cargo.gd`, `scripts/barrel.gd`, `scripts/jesus.gd`: heavy things
+  lying in the ship: the loose barrel and the sleeping Jesus.
+- `scripts/storm.gd`: game rules for how the storm grows in steps.
+- `scripts/bot.gd`: computer-controlled sailors and their personalities.
+- `scripts/main.gd`: the game itself: rules, controls, weather, endings.
+- `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
+- `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
+- `scripts/audio.gd`: music and sound, made by the program itself.
 - `tests/run_tests.gd`: the headless tests.
+- `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
 
 ## Conventions
 
@@ -53,5 +65,10 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   the middle of the hull. Use `hull_shape.gd` for keel and rim heights.
 - A test script that fails to load never quits by itself. Run one-off Godot
   scripts with `timeout`.
+- Physics (forces, flows) lives in `ship.gd` and `physics_laws.gd`. Game rules
+  (when leaks appear, what a button does, what a bot wants) are not physics
+  and live in `main.gd`, `storm.gd` and `bot.gd`; say so in their comments.
+- The inside water lies level from side to side only. Lengthways it follows
+  the ship (ribs across the bottom stop it running along the hull).
 - Scripts load each other with `preload`, not `class_name`, so the tests run
   on a fresh checkout without opening the editor first.

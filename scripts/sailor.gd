@@ -8,7 +8,11 @@ const HullShape = preload("res://scripts/hull_shape.gd")
 
 ## Spot on the deck: x = metres to starboard (right), y = metres towards the stern.
 var deck_position := Vector2.ZERO
+## Seconds since this sailor's last scoop with the bucket.
+var bail_clock := 0.0
 var _marker: MeshInstance3D
+var _shout: Label3D
+var _shout_left := 0.0
 
 
 func setup(index: int) -> void:
@@ -34,6 +38,13 @@ func setup(index: int) -> void:
 	_marker.material_override = marker_material
 	_marker.visible = false
 	add_child(_marker)
+	# Cartoon shout text above the head.
+	_shout = Label3D.new()
+	_shout.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_shout.no_depth_test = true
+	_shout.position.y = Tuning.SAILOR_HEIGHT + Tuning.SAILOR_RADIUS * 3.0
+	_shout.visible = false
+	add_child(_shout)
 
 
 ## Half the size of the area a sailor may walk in (x = sideways, y = lengthways).
@@ -62,3 +73,21 @@ func center_of_mass_local() -> Vector3:
 
 func set_keyboard_marker(shown: bool) -> void:
 	_marker.visible = shown
+
+
+## Shows a shout above the sailor's head for a short while.
+func shout(text: String) -> void:
+	_shout.text = text
+	_shout.visible = true
+	_shout_left = Tuning.SHOUT_SECONDS
+
+
+func is_shouting() -> bool:
+	return _shout_left > 0.0
+
+
+func _process(delta: float) -> void:
+	if _shout_left > 0.0:
+		_shout_left -= delta
+		if _shout_left <= 0.0:
+			_shout.visible = false

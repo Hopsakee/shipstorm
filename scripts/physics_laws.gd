@@ -44,6 +44,72 @@ static func hole_inflow(hole_area: float, discharge_coefficient: float, outside_
 	return signf(head) * discharge_coefficient * hole_area * torricelli_speed(absf(head), gravity)
 
 
+## Law: the weir equation (Poleni). Water pouring over an edge that lies a
+## height h below the water surface flows at q = C * (2/3) * sqrt(2 g) * h^1.5
+## cubic metres per second for every metre of edge. Nothing flows if the
+## water surface is below the edge.
+static func weir_flow_per_metre(head: float, coefficient: float, gravity: float) -> float:
+	if head <= 0.0:
+		return 0.0
+	return coefficient * (2.0 / 3.0) * sqrt(2.0 * gravity) * pow(head, 1.5)
+
+
+## Law: linear (Airy) wave theory for deep water. A wave with a given length
+## from crest to crest moves with angular speed omega = sqrt(g * k), where
+## k = 2 * pi / wavelength.
+static func wave_angular_speed(wavelength: float, gravity: float) -> float:
+	return sqrt(gravity * TAU / wavelength)
+
+
+## Law: linear (Airy) wave theory. The height of the sea surface above its
+## rest level is a travelling sine wave: a * cos(k * distance - phase), with
+## `distance` measured along the direction the wave travels.
+static func wave_height(amplitude: float, wavelength: float, distance: float, phase: float) -> float:
+	return amplitude * cos(TAU / wavelength * distance - phase)
+
+
+## Law: linear (Airy) wave theory. Water in a wave moves in circles; its
+## speed is amplitude * omega. Averaged over a wave, speed squared is half of
+## that squared.
+static func wave_mean_speed_squared(amplitude: float, wavelength: float, gravity: float) -> float:
+	var speed := amplitude * wave_angular_speed(wavelength, gravity)
+	return 0.5 * speed * speed
+
+
+## Law: the Munk moment. A long body in a flow that meets it at an angle is
+## turned broadside to the flow: N = 1/2 * rho * U^2 * volume * factor * sin(2 * angle).
+## The factor is about 0.9 for a slender hull. This is why a ship left alone
+## in waves ends up sideways to them.
+static func munk_moment(density: float, speed_squared: float, volume: float, factor: float,
+		angle: float) -> float:
+	return 0.5 * density * speed_squared * volume * factor * sin(2.0 * angle)
+
+
+## Law: a solid cylinder rolling on a slope without slipping accelerates at
+## 2/3 of the part of gravity that points along the slope (the other third
+## goes into spinning it up, because its moment of inertia is 1/2 m r^2).
+static func rolling_cylinder_acceleration(gravity_along_slope: Vector2) -> Vector2:
+	return gravity_along_slope * (2.0 / 3.0)
+
+
+## Law: rolling resistance, F = c * N: a rolling object is braked by a force
+## equal to a small fraction c of the force pressing it onto the floor.
+## Returned as a deceleration (force divided by mass), so it is c * g_normal.
+static func rolling_resistance_deceleration(coefficient: float, gravity_normal: float) -> float:
+	return coefficient * maxf(gravity_normal, 0.0)
+
+
+## Law: Newton's second law, a = F / m.
+static func acceleration(force: Vector2, mass: float) -> Vector2:
+	return force / mass
+
+
+## Geometry: a bucket dipped into shallow water takes its opening area times
+## the water depth, and never more than a full bucket.
+static func scoop_volume(water_depth: float, bucket_area: float, bucket_volume: float) -> float:
+	return clampf(bucket_area * water_depth, 0.0, bucket_volume)
+
+
 ## Geometry (not a force law): which part of a small cell lies under a flat
 ## water surface. 0 = fully dry, 1 = fully under water. The cell is treated as
 ## upright, which is accurate when cells are small.
@@ -193,21 +259,29 @@ static func liquid_weight_forces(level: float, arms: PackedVector3Array,
 
 
 ## Law: Archimedes' principle summed over all hull cells, plus linear water
-## damping on each wet cell. Returns the total force, the total torque about
-## the body's centre, and the displaced water mass.
+## damping on each wet cell. The sea surface may carry a wave (Airy theory):
+## each cell is under water as far as the sea surface stands above it at
+## that place. Returns the total force, the total torque about the body's
+## centre, and the displaced water mass.
 static func hull_water_forces(body_transform: Transform3D, linear_velocity: Vector3,
 		angular_velocity: Vector3, cells: PackedVector3Array, cell_parts: PackedFloat32Array,
 		cell: Vector3, water_level: float, water_density: float, gravity: float,
-		damping_rate: float) -> Dictionary:
+		damping_rate: float, wave_amplitude := 0.0, wave_length := 1.0,
+		wave_direction := Vector2.ZERO, wave_phase := 0.0) -> Dictionary:
 	var total_force := Vector3.ZERO
 	var total_torque := Vector3.ZERO
 	var total_displaced := 0.0
 	var cell_volume := cell.x * cell.y * cell.z
 	var basis := body_transform.basis
-	var origin_y := body_transform.origin.y
+	var origin := body_transform.origin
+	var wavy := wave_amplitude > 0.0
+	var surface := water_level
 	for i in cells.size():
 		var arm: Vector3 = basis * cells[i]
-		var fraction := cell_submerged_fraction(origin_y + arm.y, cell.y, water_level)
+		if wavy:
+			surface = water_level + wave_height(wave_amplitude, wave_length,
+				wave_direction.x * (origin.x + arm.x) + wave_direction.y * (origin.z + arm.z), wave_phase)
+		var fraction := cell_submerged_fraction(origin.y + arm.y, cell.y, surface)
 		if fraction <= 0.0:
 			continue
 		var volume := cell_volume * cell_parts[i] * fraction
