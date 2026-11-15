@@ -8,6 +8,8 @@ const Ship = preload("res://scripts/ship.gd")
 var ship: RigidBody3D
 var keyboard_sailor := 0
 var _readout: Label
+var _bar: ProgressBar
+var _bar_text: Label
 
 
 func _ready() -> void:
@@ -20,10 +22,17 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	for i in ship.sailors.size():
 		ship.sailors[i].walk(_input_direction(i), delta)
+	# Temporary test keys, until leaks and bailing exist: F pours water in, E takes it out.
+	if Input.is_physical_key_pressed(KEY_F):
+		ship.add_water(Tuning.TEST_KEY_WATER_RATE * delta)
+	if Input.is_physical_key_pressed(KEY_E):
+		ship.add_water(-Tuning.TEST_KEY_WATER_RATE * delta)
 
 
 func _process(_delta: float) -> void:
 	_readout.text = readout_text()
+	_bar.value = bar_value()
+	_bar_text.text = bar_text()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -79,9 +88,20 @@ func readout_text() -> String:
 	return "Heel: %.1f degrees %s\n" % [absf(heel), side] \
 		+ "Draft: %.3f m\n" % ship.draft() \
 		+ "Water pushed aside: %.0f kg   Ship + crew: %.0f kg\n" % [
-			ship.displaced_water_mass, Ship.total_mass()] \
+			ship.displaced_water_mass, ship.total_mass()] \
 		+ "Keyboard controls sailor %d (white ball). Tab = next sailor.\n" % (keyboard_sailor + 1) \
-		+ "Move: arrow keys or WASD. Gamepads 1-4 move sailors 1-4 (left stick or d-pad)."
+		+ "Move: arrow keys or WASD. Gamepads 1-4 move sailors 1-4 (left stick or d-pad).\n" \
+		+ "Test keys: hold F to pour water into the ship, hold E to take it out."
+
+
+## The water bar: 0 = dry ship, 1 = full to the brim.
+func bar_value() -> float:
+	return ship.water_fill_fraction()
+
+
+func bar_text() -> String:
+	return "Water in the ship: %.0f litres (%.0f%% full)" % [
+		ship.water_volume * 1000.0, ship.water_fill_fraction() * 100.0]
 
 
 func _build_world() -> void:
@@ -121,3 +141,27 @@ func _build_world() -> void:
 	_readout.position = Vector2(16, 12)
 	_readout.add_theme_color_override("font_color", Color.BLACK)
 	layer.add_child(_readout)
+
+	# The water bar, bottom middle of the screen.
+	_bar = ProgressBar.new()
+	_bar.min_value = 0.0
+	_bar.max_value = 1.0
+	_bar.step = 0.0
+	_bar.show_percentage = false
+	_bar.custom_minimum_size = Tuning.BAR_SIZE
+	var fill := StyleBoxFlat.new()
+	fill.bg_color = Tuning.BAR_COLOR
+	var back := StyleBoxFlat.new()
+	back.bg_color = Tuning.BAR_BACK_COLOR
+	_bar.add_theme_stylebox_override("fill", fill)
+	_bar.add_theme_stylebox_override("background", back)
+	_bar_text = Label.new()
+	_bar_text.add_theme_color_override("font_color", Color.BLACK)
+	_bar_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 24)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	box.add_child(_bar_text)
+	box.add_child(_bar)
+	layer.add_child(box)

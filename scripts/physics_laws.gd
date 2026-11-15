@@ -22,13 +22,6 @@ static func buoyant_force(submerged_volume: float, water_density: float, gravity
 	return Vector3(0.0, displaced_mass(submerged_volume, water_density) * gravity, 0.0)
 
 
-## Law: Archimedes' principle applied to a floating box. A box floats at the
-## draft where displaced water mass equals its own mass:
-## draft = mass / (rho * length * beam).
-static func box_equilibrium_draft(mass: float, water_density: float, length: float, beam: float) -> float:
-	return mass / (water_density * length * beam)
-
-
 ## Geometry (not a force law): which part of a small cell lies under a flat
 ## water surface. 0 = fully dry, 1 = fully under water. The cell is treated as
 ## upright, which is accurate when cells are small.
@@ -63,41 +56,139 @@ static func box_inertia(mass: float, size: Vector3) -> Vector3:
 		mass / 12.0 * (size.x * size.x + size.y * size.y))
 
 
-## Splits a box-shaped hull into small cube cells and returns the centre of
-## each cell, measured from the centre of the box. (Bookkeeping, no physics.)
-static func make_box_cells(size: Vector3, cell_size: float) -> PackedVector3Array:
-	var cells := PackedVector3Array()
-	var nx := roundi(size.x / cell_size)
-	var ny := roundi(size.y / cell_size)
-	var nz := roundi(size.z / cell_size)
+## Law: parallel axis theorem (Steiner) for a small heavy object at a distance
+## from the turning centre: it adds I = m * d^2, with d the distance to the axis.
+static func point_mass_inertia(mass: float, at: Vector3) -> Vector3:
+	return Vector3(
+		mass * (at.y * at.y + at.z * at.z),
+		mass * (at.x * at.x + at.z * at.z),
+		mass * (at.x * at.x + at.y * at.y))
+
+
+## Splits a box-shaped region into small cells and keeps the cells that lie
+## (partly) inside a shape. `inside` answers for any point whether it belongs
+## to the shape. For each kept cell it returns the centre and the part of the
+## cell that lies inside the shape (0..1), measured by testing a grid of
+## points in the cell. (Bookkeeping, no physics.)
+static func make_shaped_cells(low: Vector3, high: Vector3, cell: Vector3,
+		samples: int, inside: Callable) -> Dictionary:
+	var centers := PackedVector3Array()
+	var parts := PackedFloat32Array()
+	var nx := roundi((high.x - low.x) / cell.x)
+	var ny := roundi((high.y - low.y) / cell.y)
+	var nz := roundi((high.z - low.z) / cell.z)
 	for ix in nx:
 		for iy in ny:
 			for iz in nz:
-				cells.append(Vector3(
-					(ix + 0.5) * cell_size - size.x * 0.5,
-					(iy + 0.5) * cell_size - size.y * 0.5,
-					(iz + 0.5) * cell_size - size.z * 0.5))
-	return cells
+				var center := low + Vector3((ix + 0.5) * cell.x, (iy + 0.5) * cell.y, (iz + 0.5) * cell.z)
+				var hits := 0
+				for sx in samples:
+					for sy in samples:
+						var offset := Vector3(((sx + 0.5) / samples - 0.5) * cell.x,
+							((sy + 0.5) / samples - 0.5) * cell.y, 0.0)
+						if inside.call(center + offset):
+							hits += 1
+				if hits > 0:
+					centers.append(center)
+					parts.append(float(hits) / (samples * samples))
+	return {"centers": centers, "parts": parts}
+
+
+## How much liquid a set of cells holds when the liquid surface is at height
+## `level`, and how fast that amount grows when the level rises (which is the
+## area of the liquid surface). Returns (volume, surface area). Geometry only.
+static func liquid_volume_and_surface(level: float, cell_heights: PackedFloat32Array,
+		cell_parts: PackedFloat32Array, cell_height: float, cell_volume: float) -> Vector2:
+	var full := 0.0
+	var partly := 0.0
+	var surface := 0.0
+	var half := cell_height * 0.5
+	for i in cell_heights.size():
+		var depth := level - (cell_heights[i] - half)
+		if depth <= 0.0:
+			continue
+		if depth >= cell_height:
+			full += cell_parts[i]
+		else:
+			partly += cell_parts[i] * depth
+			surface += cell_parts[i]
+	return Vector2((full + partly / cell_height) * cell_volume, surface * cell_volume / cell_height)
+
+
+## Law: hydrostatic equilibrium. A liquid at rest under gravity has a flat,
+## level surface. Given how much liquid there is, this finds the height of
+## that surface inside a container made of cells. It is found by trying
+## heights until the volume below the surface matches (Newton's method with a
+## safety net), starting from `guess`.
+static func liquid_level(volume: float, cell_heights: PackedFloat32Array,
+		cell_parts: PackedFloat32Array, cell_height: float, cell_volume: float, guess: float) -> float:
+	var low := INF
+	var high := -INF
+	for y in cell_heights:
+		low = minf(low, y)
+		high = maxf(high, y)
+	low -= cell_height * 0.5
+	high += cell_height * 0.5
+	var level := clampf(guess, low, high)
+	for i in 60:
+		var found := liquid_volume_and_surface(level, cell_heights, cell_parts, cell_height, cell_volume)
+		var excess := found.x - volume
+		if absf(excess) < 1e-9:
+			break
+		if excess > 0.0:
+			high = level
+		else:
+			low = level
+		var next := level - excess / found.y if found.y > 0.0 else INF
+		level = next if next > low and next < high else (low + high) * 0.5
+	return level
+
+
+## Law: Newton's law of gravity (W = m * g) applied to the liquid in every cell
+## of a container, with the liquid surface at height `level`. `arms` are the
+## cell centres measured from the body's centre; `cell_heights` their heights.
+## Returns the total weight force, its torque about the body's centre, and the
+## liquid's centre of mass (as an arm from the body's centre).
+static func liquid_weight_forces(level: float, arms: PackedVector3Array,
+		cell_heights: PackedFloat32Array, cell_parts: PackedFloat32Array, cell_height: float,
+		cell_volume: float, liquid_density: float, gravity: float) -> Dictionary:
+	var total_force := Vector3.ZERO
+	var total_torque := Vector3.ZERO
+	var mass_sum := 0.0
+	var moment_sum := Vector3.ZERO
+	for i in arms.size():
+		var fraction := cell_submerged_fraction(cell_heights[i], cell_height, level)
+		if fraction <= 0.0:
+			continue
+		var cell_mass := liquid_density * cell_volume * cell_parts[i] * fraction
+		var force := weight_force(cell_mass, gravity)
+		total_force += force
+		total_torque += torque(arms[i], force)
+		mass_sum += cell_mass
+		moment_sum += arms[i] * cell_mass
+	var center := moment_sum / mass_sum if mass_sum > 0.0 else Vector3.ZERO
+	return {"force": total_force, "torque": total_torque, "mass": mass_sum, "center": center}
 
 
 ## Law: Archimedes' principle summed over all hull cells, plus linear water
 ## damping on each wet cell. Returns the total force, the total torque about
 ## the body's centre, and the displaced water mass.
 static func hull_water_forces(body_transform: Transform3D, linear_velocity: Vector3,
-		angular_velocity: Vector3, cells: PackedVector3Array, cell_size: float,
-		water_level: float, water_density: float, gravity: float, damping_rate: float) -> Dictionary:
+		angular_velocity: Vector3, cells: PackedVector3Array, cell_parts: PackedFloat32Array,
+		cell: Vector3, water_level: float, water_density: float, gravity: float,
+		damping_rate: float) -> Dictionary:
 	var total_force := Vector3.ZERO
 	var total_torque := Vector3.ZERO
 	var total_displaced := 0.0
-	var cell_volume := cell_size * cell_size * cell_size
+	var cell_volume := cell.x * cell.y * cell.z
 	var basis := body_transform.basis
 	var origin_y := body_transform.origin.y
-	for local_center in cells:
-		var arm: Vector3 = basis * local_center
-		var fraction := cell_submerged_fraction(origin_y + arm.y, cell_size, water_level)
+	for i in cells.size():
+		var arm: Vector3 = basis * cells[i]
+		var fraction := cell_submerged_fraction(origin_y + arm.y, cell.y, water_level)
 		if fraction <= 0.0:
 			continue
-		var volume := cell_volume * fraction
+		var volume := cell_volume * cell_parts[i] * fraction
 		var cell_mass := displaced_mass(volume, water_density)
 		var force := buoyant_force(volume, water_density, gravity)
 		force += water_damping_force(damping_rate, cell_mass,

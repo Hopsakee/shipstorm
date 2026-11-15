@@ -31,13 +31,14 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 
 ## How to run
 
-- Tests: `./run_tests.sh` (exit code 0 means all passed).
+- Tests: `./run_tests.sh` (exit code 0 means all passed; takes a bit over a minute).
 - Game: `godot --path .` from the repository folder.
 
 ## Where things are
 
 - `scripts/tuning.gd`: every tuning value.
 - `scripts/physics_laws.gd`: every physics formula, each named after its law.
+- `scripts/hull_shape.gd`: the shape of the hull (geometry only, no forces).
 - `scripts/ship.gd`: the ship; adds up the forces and hands them to Godot.
 - `scripts/sailor.gd`: one sailor walking on the deck.
 - `scripts/main.gd`: the game scene, controls and on-screen readout.
@@ -47,5 +48,9 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 
 - The bow points to -Z, starboard (right) is +X, up is +Y.
 - Heel is positive when the starboard side goes down.
+- The ship's own origin is the point where the empty hull's weight acts, not
+  the middle of the hull. Use `hull_shape.gd` for keel and rim heights.
+- A test script that fails to load never quits by itself. Run one-off Godot
+  scripts with `timeout`.
 - Scripts load each other with `preload`, not `class_name`, so the tests run
   on a fresh checkout without opening the editor first.
