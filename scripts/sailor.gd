@@ -4,6 +4,7 @@ extends Node3D
 ## ship feels the sailor's weight at that spot.
 
 const Tuning = preload("res://scripts/tuning.gd")
+const HullShape = preload("res://scripts/hull_shape.gd")
 
 ## Spot on the deck: x = metres to starboard (right), y = metres towards the stern.
 var deck_position := Vector2.ZERO
@@ -41,11 +42,12 @@ static func walk_limit() -> Vector2:
 		Tuning.HULL_LENGTH * 0.5 - Tuning.DECK_EDGE_MARGIN)
 
 
-## Puts the sailor on a spot on the deck, kept inside the hull sides.
+## Puts the sailor on a spot in the ship, kept away from the hull sides.
 func place(spot: Vector2) -> void:
 	var limit := walk_limit()
 	deck_position = Vector2(clampf(spot.x, -limit.x, limit.x), clampf(spot.y, -limit.y, limit.y))
-	position = Vector3(deck_position.x, Tuning.DECK_HEIGHT - Tuning.HULL_DEPTH * 0.5, deck_position.y)
+	# Sailors stand on the rounded inside of the hull, so they stand higher near the sides.
+	position = Vector3(deck_position.x, HullShape.inner_bottom_y(deck_position.x), deck_position.y)
 
 
 ## Walks in a direction (length 0..1) for a time step. Distance = speed * time.
