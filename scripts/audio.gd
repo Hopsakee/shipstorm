@@ -55,6 +55,17 @@ func shout_blip() -> void:
 	_play(_note, 3.0, -10.0)
 
 
+## A low plop for a scoop of water thrown overboard.
+func scoop_plop() -> void:
+	_play(_drum, 2.5, -6.0)
+
+
+## A bright double note when a leak is patched.
+func patched_ding() -> void:
+	_play(_note, 2.0, -8.0)
+	_play(_note, 2.52, -8.0)
+
+
 ## The storm is calmed: the tune stops and a soft chord sounds.
 func play_calm() -> void:
 	playing = false

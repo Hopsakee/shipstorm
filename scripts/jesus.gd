@@ -33,6 +33,8 @@ func setup() -> void:
 	_zzz.text = "Zzz"
 	_zzz.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	_zzz.no_depth_test = true
+	_zzz.font_size = Tuning.LABEL_FONT_SIZE
+	_zzz.outline_size = Tuning.LABEL_OUTLINE_SIZE
 	_zzz.position.y = Tuning.SAILOR_RADIUS * 4.0
 	add_child(_zzz)
 	_pose()

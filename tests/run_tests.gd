@@ -562,6 +562,51 @@ func _game_tests() -> void:
 		absf(rad_to_deg(game.ship.heading_error())) < 20.0)
 	game.free()
 
+	print("\nTEST 26: you can see what a sailor is doing, and bots do not push a player aside")
+	game = _new_game(true)
+	var seen := {}
+	game.ship.rotation.y = deg_to_rad(40.0)
+	for step in int(60.0 / dt):
+		await physics_frame
+		if step == int(20.0 / dt):
+			game.ship.add_water(1.5)
+		for sailor in game.ship.sailors:
+			var text: String = sailor.activity_text()
+			if text != "":
+				seen[text.rstrip("0123456789.% ").split(" ")[0]] = text
+	print("  texts seen above the bots' heads in one minute, for example: " + ", ".join(seen.values()))
+	_check("patching shows its progress", seen.has("Patching"))
+	_check("bailing shows the litres of each scoop", seen.has("Bailed"))
+	_check("steering shows at the wheel", seen.has("Steering") or seen.has("<<"))
+	game.free()
+	game = _new_game()
+	game.all_bots = false
+	game.bots_enabled = true
+	await physics_frame
+	var player = game.ship.sailors[game.keyboard_sailor]
+	var bot_a = game.ship.sailors[1]
+	var bot_b = game.ship.sailors[2]
+	player.place(Vector2(0.0, 0.0))
+	bot_a.place(Vector2(0.2, 0.0))
+	bot_b.place(Vector2(0.4, 2.0))
+	game.ship.sailors[3].place(Vector2(0.0, 2.0))
+	game._keep_sailors_apart()
+	_check("a bot standing in the player's space steps aside: player stays at %.2f m, bot moves to %.2f m" % [
+		player.deck_position.x, bot_a.deck_position.x],
+		player.deck_position == Vector2(0.0, 0.0) and is_equal_approx(bot_a.deck_position.x, 2.0 * Tuning.SAILOR_BODY_RADIUS))
+	_check("two bots share the push: they end at %.2f and %.2f m" % [game.ship.sailors[3].deck_position.x, bot_b.deck_position.x],
+		is_equal_approx(game.ship.sailors[3].deck_position.x, -0.1) and is_equal_approx(bot_b.deck_position.x, 0.5))
+	var hole = game.ship.add_leak(Vector2(0.3, -1.0))
+	player.place(Vector2(0.0, -1.0))
+	game.bots_enabled = false
+	await physics_frame
+	_check("a player next to a leak who is not patching sees the hint '%s'" % player.activity_text(),
+		player.activity_text() == Tuning.TEXT_HINT_PATCH)
+	player.flash_activity(Tuning.TEXT_BAILED % 12.0)
+	await physics_frame
+	_check("a scoop shows '%s' for a moment" % player.activity_text(), player.activity_text() == "Bailed 12 litres")
+	game.free()
+
 
 ## Builds a fresh ship, puts sailor i at sideways spot spots[i], and runs the
 ## real physics until the ship lies still. Returns the numbers at rest.

@@ -56,6 +56,9 @@ var _environment: Environment
 var _sun: DirectionalLight3D
 var _rain: CPUParticles3D
 var _sea_view
+var _wheel: MeshInstance3D
+var _wheel_material: StandardMaterial3D
+var _wheel_held := false
 
 
 func _ready() -> void:
@@ -176,32 +179,61 @@ func _crew_step(delta: float) -> void:
 		var at_wheel: bool = here.distance_to(Tuning.WHEEL_SPOT) <= Tuning.WHEEL_REACH
 		var steering: bool = controls["action"] and not near_leak and at_wheel
 		sailor.bail_clock = minf(sailor.bail_clock + delta, Tuning.BAIL_SCOOP_SECONDS)
+		var doing := ""
 		if steering:
 			# Holding the wheel: the stick steers instead of walking.
 			if not steered:
 				ship.steer_input = controls["steer"]
 				steered = true
+			doing = Tuning.TEXT_STEERING
+			if controls["steer"] < -0.2:
+				doing = Tuning.TEXT_STEERING_LEFT
+			elif controls["steer"] > 0.2:
+				doing = Tuning.TEXT_STEERING_RIGHT
 		else:
 			sailor.walk(controls["move"], delta)
 			if barrel.loose and barrel.touches(sailor.deck_position) and controls["move"].length() > 0.1:
 				pushes.append(controls["move"].limit_length(1.0))
 		holding.append(controls["action"] and near_leak)
+		if controls["action"] and near_leak:
+			doing = Tuning.TEXT_PATCHING % roundi(_patch_progress(here, delta) * 100.0)
 		if controls["action"] and not near_leak and not at_wheel \
 				and sailor.bail_clock >= Tuning.BAIL_SCOOP_SECONDS:
 			# One scoop with the bucket where the sailor stands.
 			sailor.bail_clock = 0.0
-			ship.bail(sailor.deck_position)
-		if controls["wake"] and here.distance_to(jesus.deck_position) <= Tuning.JESUS_REACH:
+			var scoop: float = ship.bail(sailor.deck_position)
+			if scoop > 0.0:
+				sailor.flash_activity(Tuning.TEXT_BAILED % (scoop * 1000.0))
+				if audio != null:
+					audio.scoop_plop()
+			else:
+				sailor.flash_activity(Tuning.TEXT_NO_WATER)
+		var near_jesus: bool = here.distance_to(jesus.deck_position) <= Tuning.JESUS_REACH
+		if controls["wake"] and near_jesus:
 			waking = true
+			doing = Tuning.TEXT_WAKING % roundi(clampf((jesus.wake_seconds + delta)
+				/ Tuning.JESUS_WAKE_SECONDS, 0.0, 1.0) * 100.0)
+		# A player who is not doing anything gets a hint about what can be done here.
+		if doing == "" and _is_player(i):
+			if near_leak:
+				doing = Tuning.TEXT_HINT_PATCH
+			elif at_wheel:
+				doing = Tuning.TEXT_HINT_WHEEL
+			elif near_jesus:
+				doing = Tuning.TEXT_HINT_WAKE
+		sailor.show_activity(doing)
 	_keep_sailors_apart()
-	ship.patch_leaks(holding, delta)
+	_wheel_held = steered
+	if ship.patch_leaks(holding, delta) > 0 and audio != null:
+		audio.patched_ding()
 	barrel.step(delta, ship.global_transform.basis, pushes)
 	if jesus.wake_step(waking, delta):
 		wake_jesus()
 
 
 ## Sailors are solid: two sailors cannot stand in the same place. This is
-## what lets one sailor block another's way to the stern.
+## what lets one player block another's way to the stern. Bots never push a
+## player: they are the ones who step aside.
 func _keep_sailors_apart() -> void:
 	var count: int = ship.sailors.size()
 	for i in count:
@@ -212,8 +244,23 @@ func _keep_sailors_apart() -> void:
 			var overlap: float = 2.0 * Tuning.SAILOR_BODY_RADIUS - apart.length()
 			if overlap > 0.0:
 				var way := apart.normalized() if apart.length() > 0.001 else Vector2.RIGHT
-				a.place(a.deck_position - way * overlap * 0.5)
-				b.place(b.deck_position + way * overlap * 0.5)
+				# A bot steps aside for a player; two players (or two bots) share the push.
+				var a_share := 0.5
+				if _is_player(i) and not _is_player(j):
+					a_share = 0.0
+				elif _is_player(j) and not _is_player(i):
+					a_share = 1.0
+				a.place(a.deck_position - way * overlap * a_share)
+				b.place(b.deck_position + way * overlap * (1.0 - a_share))
+
+
+## How far along the patching of the leak next to this spot is, 0 to 1.
+func _patch_progress(spot: Vector2, delta: float) -> float:
+	var most := 0.0
+	for leak in ship.leaks:
+		if spot.distance_to(leak.deck_position) <= Tuning.LEAK_PATCH_REACH:
+			most = maxf(most, leak.patch_seconds + delta)
+	return clampf(most / Tuning.LEAK_PATCH_SECONDS, 0.0, 1.0)
 
 
 ## What sailor i wants to do this step: from a player's controller or keyboard, or from a bot.
@@ -399,6 +446,10 @@ func _weather_step(delta: float) -> void:
 			_lightning_clock = _random.randf_range(0.0, Tuning.LIGHTNING_EVERY_SECONDS * 0.5)
 			_sun.light_energy = 6.0
 	_sea_view.show_sea(ship.sea, storm)
+	# The wheel lights up and turns while a sailor holds it.
+	_wheel_material.albedo_color = Tuning.WHEEL_HELD_COLOR if _wheel_held else Tuning.WHEEL_COLOR
+	_wheel.basis = Basis(Vector3.RIGHT, PI * 0.5) \
+		* Basis(Vector3.UP, deg_to_rad(ship.steer_input * Tuning.WHEEL_TURN_DEGREES))
 
 
 func _build_world() -> void:
@@ -465,12 +516,21 @@ func _build_wheel() -> void:
 	post.material_override = material
 	post.position = Vector3(spot.x, ship.sailors[0].position.y + 0.45, spot.y)
 	ship.add_child(post)
-	var wheel := MeshInstance3D.new()
+	_wheel = MeshInstance3D.new()
 	var ring := TorusMesh.new()
 	ring.inner_radius = 0.22
 	ring.outer_radius = 0.3
-	wheel.mesh = ring
-	wheel.material_override = material
-	wheel.rotation_degrees.x = 90.0
-	wheel.position = post.position + Vector3(0.0, 0.5, 0.0)
-	ship.add_child(wheel)
+	_wheel.mesh = ring
+	_wheel_material = StandardMaterial3D.new()
+	_wheel_material.albedo_color = Tuning.WHEEL_COLOR
+	_wheel.material_override = _wheel_material
+	_wheel.rotation_degrees.x = 90.0
+	_wheel.position = post.position + Vector3(0.0, 0.5, 0.0)
+	# A spoke, so you can see the wheel turn.
+	var spoke := MeshInstance3D.new()
+	var bar := BoxMesh.new()
+	bar.size = Vector3(0.56, 0.05, 0.05)
+	spoke.mesh = bar
+	spoke.material_override = _wheel_material
+	_wheel.add_child(spoke)
+	ship.add_child(_wheel)
