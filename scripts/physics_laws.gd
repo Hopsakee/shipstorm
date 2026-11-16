@@ -99,6 +99,27 @@ static func rolling_resistance_deceleration(coefficient: float, gravity_normal: 
 	return coefficient * maxf(gravity_normal, 0.0)
 
 
+## Law: Coulomb friction. Something standing on a leaning floor stays put as
+## long as the pull of gravity along the floor is less than grip * the force
+## pressing it onto the floor. Past that it slides, and speeds up with
+## what is left: a = g_along - grip * g_normal (against the motion).
+## `velocity` is how it already moves. Returns the acceleration along the floor.
+static func sliding_acceleration(gravity_along: Vector2, gravity_normal: float, grip: float,
+		velocity: Vector2) -> Vector2:
+	var friction := grip * maxf(gravity_normal, 0.0)
+	if velocity.length() > 0.0:
+		return gravity_along - velocity.normalized() * friction
+	if gravity_along.length() <= friction:
+		return Vector2.ZERO
+	return gravity_along - gravity_along.normalized() * friction
+
+
+## Law: Torricelli's law, turned round: a jet of water driven by a head h can
+## rise to (at most) that same height h. Used to draw the jet from a leak.
+static func jet_height(head: float) -> float:
+	return maxf(head, 0.0)
+
+
 ## Law: Newton's second law, a = F / m.
 static func acceleration(force: Vector2, mass: float) -> Vector2:
 	return force / mass

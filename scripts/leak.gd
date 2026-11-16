@@ -12,7 +12,10 @@ const HullShape = preload("res://scripts/hull_shape.gd")
 var deck_position := Vector2.ZERO
 ## How many seconds a sailor has been patching this leak without letting go.
 var patch_seconds := 0.0
+## How high the water spouts from the hole right now, in metres.
+var jet_height := 0.0
 var _post: MeshInstance3D
+var _jet: MeshInstance3D
 
 
 func setup(spot: Vector2) -> void:
@@ -28,6 +31,18 @@ func setup(spot: Vector2) -> void:
 	material.albedo_color = Tuning.LEAK_COLOR
 	_post.material_override = material
 	add_child(_post)
+	# The jet of water spouting from the hole.
+	_jet = MeshInstance3D.new()
+	var spout := CylinderMesh.new()
+	spout.top_radius = Tuning.LEAK_JET_RADIUS * 0.3
+	spout.bottom_radius = Tuning.LEAK_JET_RADIUS
+	spout.height = 1.0
+	_jet.mesh = spout
+	var jet_material := StandardMaterial3D.new()
+	jet_material.albedo_color = Tuning.LEAK_JET_COLOR
+	_jet.material_override = jet_material
+	_jet.visible = false
+	add_child(_jet)
 	_update_post()
 
 
@@ -43,6 +58,15 @@ func patch_step(worked_on: bool, delta: float) -> bool:
 	patch_seconds = patch_seconds + delta if worked_on else 0.0
 	_update_post()
 	return patch_seconds >= Tuning.LEAK_PATCH_SECONDS
+
+
+## Looks only: the jet from the hole is as high as the law says it can rise.
+## A deeper hole spouts higher, a hole above the sea does not spout.
+func show_jet(height: float) -> void:
+	jet_height = height
+	_jet.visible = height > 0.01
+	_jet.scale.y = maxf(height, 0.01)
+	_jet.position.y = height * 0.5
 
 
 ## Looks only: the post shrinks while the leak is being patched.

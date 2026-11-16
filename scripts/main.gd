@@ -16,6 +16,7 @@ const Bot = preload("res://scripts/bot.gd")
 const Hud = preload("res://scripts/hud.gd")
 const GameAudio = preload("res://scripts/audio.gd")
 const SeaView = preload("res://scripts/sea_view.gd")
+const Laws = preload("res://scripts/physics_laws.gd")
 
 enum State { PLAYING, CALMING, SINKING, ENDED }
 
@@ -48,7 +49,12 @@ var _random := RandomNumberGenerator.new()
 var _leak_clock := 0.0
 var _barrel_clock := 0.0
 var _state_clock := 0.0
-var _extra_wave_left := 0.0
+var _big_wave_left := 0.0        # seconds the current set of big waves still lasts
+var _big_wave_clock := 0.0       # seconds since the last set
+var _big_wave_warned := false
+var _base_amplitude := 0.0       # wave amplitude from the storm level alone
+var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
+var _was_action: Array = []      # whether each sailor held the action button last step
 var _shout_clock := 0.0
 var _lightning_clock := 0.0
 var _details_shown := false
@@ -87,7 +93,10 @@ func _ready() -> void:
 	if sound_enabled:
 		audio = GameAudio.new()
 		add_child(audio)
-	ship.sea.amplitude = Storm.wave_amplitude(1)
+	_base_amplitude = Storm.wave_amplitude(1)
+	ship.sea.amplitude = _base_amplitude
+	for i in ship.sailors.size():
+		_was_action.append(false)
 	_update_keyboard_marker()
 
 
@@ -120,11 +129,27 @@ func _play_step(delta: float) -> void:
 	var level := Storm.level_at(storm_seconds)
 	if level != storm_level:
 		storm_level = level
-		hud.show_banner("Storm level %d" % level)
-	_extra_wave_left = maxf(_extra_wave_left - delta, 0.0)
-	var wave_goal := Storm.wave_amplitude(storm_level) \
-		+ (Tuning.TEST_WAVE_EXTRA if _extra_wave_left > 0.0 else 0.0)
-	ship.sea.amplitude = move_toward(ship.sea.amplitude, wave_goal, Tuning.WAVE_CHANGE_PER_SECOND * delta)
+		if level % Tuning.WIND_SHIFT_EVERY_LEVELS == 0:
+			# The wind shifts: the waves swing round and the ship must be turned to meet them.
+			var turn := _random.randf_range(Tuning.WIND_SHIFT_MIN_DEGREES, Tuning.WIND_SHIFT_MAX_DEGREES)
+			ship.sea.shift_wind(turn if _random.randf() < 0.5 else -turn)
+			hud.show_banner("Storm level %d. %s" % [level, Tuning.TEXT_WIND_SHIFT])
+		else:
+			hud.show_banner("Storm level %d" % level)
+	# Sets of big waves come at a steady pace, announced a few seconds ahead.
+	if storm_level >= Tuning.BIG_WAVE_FROM_LEVEL:
+		_big_wave_clock += delta * storm_speed
+		if not _big_wave_warned and _big_wave_clock >= Tuning.BIG_WAVE_EVERY_SECONDS - Tuning.BIG_WAVE_WARNING_SECONDS:
+			_big_wave_warned = true
+			hud.show_banner(Tuning.TEXT_BIG_WAVE)
+		if _big_wave_clock >= Tuning.BIG_WAVE_EVERY_SECONDS:
+			start_big_waves()
+	_big_wave_left = maxf(_big_wave_left - delta, 0.0)
+	_base_amplitude = move_toward(_base_amplitude, Storm.wave_amplitude(storm_level),
+		Tuning.WAVE_CHANGE_PER_SECOND * delta)
+	_burst_amplitude = move_toward(_burst_amplitude,
+		Tuning.BIG_WAVE_EXTRA if _big_wave_left > 0.0 else 0.0, Tuning.BIG_WAVE_RISE_PER_SECOND * delta)
+	ship.sea.amplitude = _base_amplitude + _burst_amplitude
 
 	# Leaks appear, faster at higher storm levels.
 	_leak_clock += delta * storm_speed
@@ -168,9 +193,16 @@ func _crew_step(delta: float) -> void:
 	var pushes := []
 	var waking := false
 	var steered := false
+	var floor_pull: Vector3 = ship.floor_gravity()
 	for i in count:
 		var sailor = ship.sailors[i]
 		var controls := _controls(i, claims, delta)
+		# A sailor who was knocked over by the barrel cannot do anything for a moment.
+		sailor.knocked_left = maxf(sailor.knocked_left - delta, 0.0)
+		if sailor.knocked_left > 0.0:
+			controls = {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
+		var pressed_now: bool = controls["action"] and not _was_action[i]
+		_was_action[i] = controls["action"]
 		var here: Vector2 = sailor.deck_position
 		var near_leak := false
 		for leak in ship.leaks:
@@ -190,15 +222,25 @@ func _crew_step(delta: float) -> void:
 				doing = Tuning.TEXT_STEERING_LEFT
 			elif controls["steer"] > 0.2:
 				doing = Tuning.TEXT_STEERING_RIGHT
+			# Holding the wheel is also holding on: no slipping.
+			sailor.slide_velocity = Vector2.ZERO
 		else:
 			sailor.walk(controls["move"], delta)
-			if barrel.loose and barrel.touches(sailor.deck_position) and controls["move"].length() > 0.1:
-				pushes.append(controls["move"].limit_length(1.0))
+			_slide_step(sailor, floor_pull, delta)
+			if barrel.loose and barrel.touches(sailor.deck_position):
+				if controls["move"].length() > 0.1:
+					pushes.append(controls["move"].limit_length(1.0))
+				elif barrel.velocity.length() > Tuning.BARREL_KNOCK_SPEED and sailor.knocked_left <= 0.0:
+					# The rolling barrel bowls the sailor over and carries them along.
+					sailor.knocked_left = Tuning.KNOCKED_SECONDS
+					sailor.slide_velocity = barrel.velocity
+					sailor.flash_activity(Tuning.TEXT_KNOCKED)
 		holding.append(controls["action"] and near_leak)
 		if controls["action"] and near_leak:
 			doing = Tuning.TEXT_PATCHING % roundi(_patch_progress(here, delta) * 100.0)
+		# Bailing: holding the button scoops steadily, tapping it scoops faster.
 		if controls["action"] and not near_leak and not at_wheel \
-				and sailor.bail_clock >= Tuning.BAIL_SCOOP_SECONDS:
+				and scoop_allowed(sailor.bail_clock, pressed_now):
 			# One scoop with the bucket where the sailor stands.
 			sailor.bail_clock = 0.0
 			var scoop: float = ship.bail(sailor.deck_position)
@@ -229,6 +271,37 @@ func _crew_step(delta: float) -> void:
 	barrel.step(delta, ship.global_transform.basis, pushes)
 	if jesus.wake_step(waking, delta):
 		wake_jesus()
+
+
+## Game rule: may a sailor scoop now? Holding the button gives one scoop per
+## BAIL_SCOOP_SECONDS; a fresh press of the button already after BAIL_TAP_SECONDS.
+static func scoop_allowed(seconds_since_last_scoop: float, pressed_now: bool) -> bool:
+	return seconds_since_last_scoop >= Tuning.BAIL_SCOOP_SECONDS \
+		or (pressed_now and seconds_since_last_scoop >= Tuning.BAIL_TAP_SECONDS)
+
+
+## Slipping: on a deck that leans too far for the feet to grip, a sailor
+## slides downhill (Coulomb friction) until the lean eases or the hull side stops them.
+func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
+	var before: Vector2 = sailor.slide_velocity
+	var change: Vector2 = Laws.sliding_acceleration(Vector2(floor_pull.x, floor_pull.y), floor_pull.z,
+		Tuning.DECK_GRIP, before) * delta
+	var after := before + change
+	# Friction can stop a slide but never turns it round.
+	if before.length() > 0.0 and after.dot(before) <= 0.0:
+		after = Vector2.ZERO
+	if before == Vector2.ZERO and after.length() > 0.0:
+		sailor.flash_activity(Tuning.TEXT_SLIPPING)
+	if after.length() < Tuning.SLIDE_STOP_SPEED and change.length() == 0.0:
+		after = Vector2.ZERO
+	var goal: Vector2 = sailor.deck_position + after * delta
+	sailor.place(goal)
+	# Stopped by the hull side or end.
+	if not is_equal_approx(sailor.deck_position.x, goal.x):
+		after.x = 0.0
+	if not is_equal_approx(sailor.deck_position.y, goal.y):
+		after.y = 0.0
+	sailor.slide_velocity = after
 
 
 ## Sailors are solid: two sailors cannot stand in the same place. This is
@@ -334,6 +407,13 @@ func spawn_leak():
 		_random.randf_range(-limit.y, limit.y)))
 
 
+## A set of big waves arrives now.
+func start_big_waves() -> void:
+	_big_wave_clock = 0.0
+	_big_wave_warned = false
+	_big_wave_left = Tuning.BIG_WAVE_SECONDS
+
+
 ## The barrel breaks loose and rolls off in a random direction.
 func loosen_barrel() -> void:
 	_barrel_clock = 0.0
@@ -381,7 +461,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if state == State.PLAYING:
 				spawn_leak()
 		KEY_K:
-			_extra_wave_left = Tuning.TEST_WAVE_SECONDS
+			start_big_waves()
 		KEY_O:
 			if state == State.PLAYING:
 				loosen_barrel()
@@ -422,7 +502,9 @@ func details_text() -> String:
 func _process(delta: float) -> void:
 	var danger: float = ship.danger()
 	hud.show_state(danger, ship.water_danger(), ship.water_volume * 1000.0, storm_level, play_seconds,
-		ship.heading_error(), jesus.mood_text(), details_text())
+		ship.heading_error(), ship.sea.direction,
+		Vector2(-ship.global_transform.basis.z.x, -ship.global_transform.basis.z.z),
+		jesus.mood_text(), details_text())
 	if audio != null:
 		audio.danger = danger
 	_weather_step(delta)

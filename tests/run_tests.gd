@@ -14,6 +14,7 @@ const Jesus = preload("res://scripts/jesus.gd")
 const Storm = preload("res://scripts/storm.gd")
 const Hud = preload("res://scripts/hud.gd")
 const GameAudio = preload("res://scripts/audio.gd")
+const Main_script = preload("res://scripts/main.gd")
 const Main = preload("res://scenes/main.tscn")
 
 const SETTLE_SECONDS := 60.0     # every case runs this long, far more than the ship needs to calm down
@@ -605,6 +606,92 @@ func _game_tests() -> void:
 	player.flash_activity(Tuning.TEXT_BAILED % 12.0)
 	await physics_frame
 	_check("a scoop shows '%s' for a moment" % player.activity_text(), player.activity_text() == "Bailed 12 litres")
+	game.free()
+
+	print("\nTEST 27: sailors slip on a deck that leans too far")
+	var grip_angle := rad_to_deg(atan(Tuning.DECK_GRIP))
+	for lean in [10.0, 30.0]:
+		var along := Vector2(Tuning.GRAVITY * sin(deg_to_rad(lean)), 0.0)
+		var pressing := Tuning.GRAVITY * cos(deg_to_rad(lean))
+		var slip: float = Laws.sliding_acceleration(along, pressing, Tuning.DECK_GRIP, Vector2.ZERO).x
+		var by_hand := maxf(0.0, Tuning.GRAVITY * (sin(deg_to_rad(lean)) - Tuning.DECK_GRIP * cos(deg_to_rad(lean))))
+		_check("deck leaning %.0f degrees (feet grip up to %.1f): a sailor speeds up downhill at %.3f m/s2 (friction law by hand: %.3f)" % [
+			lean, grip_angle, slip, by_hand], absf(slip - by_hand) < 1e-6 and (slip > 0.0) == (lean > grip_angle))
+	game = _new_game()
+	await physics_frame
+	var slider = game.ship.sailors[0]
+	slider.place(Vector2(0.0, 0.0))
+	for step in 60:
+		game._slide_step(slider, Vector3(Tuning.GRAVITY * sin(deg_to_rad(10.0)), 0.0, Tuning.GRAVITY * cos(deg_to_rad(10.0))), dt)
+	_check("in the game, one second on a deck leaning 10 degrees: the sailor has not moved (%.2f m)" % slider.deck_position.x,
+		slider.deck_position.x == 0.0)
+	for step in 60:
+		game._slide_step(slider, Vector3(Tuning.GRAVITY * sin(deg_to_rad(30.0)), 0.0, Tuning.GRAVITY * cos(deg_to_rad(30.0))), dt)
+	_check("one second on a deck leaning 30 degrees: the sailor slid %.2f m to the low side and shouts '%s'" % [
+		slider.deck_position.x, Tuning.TEXT_SLIPPING], slider.deck_position.x > 0.5)
+	for step in 120:
+		game._slide_step(slider, Vector3(0.0, 0.0, Tuning.GRAVITY), dt)
+	_check("on a level deck again the slide stops (speed %.2f m/s)" % slider.slide_velocity.length(),
+		slider.slide_velocity == Vector2.ZERO)
+
+	print("\nTEST 28: the barrel knocks sailors over, tapping bails faster, leaks spout")
+	var victim = game.ship.sailors[1]
+	victim.place(game.barrel.deck_position + Vector2(0.3, 0.0))
+	game.barrel.loose = true
+	game.barrel.velocity = Vector2(2.0, 0.0)
+	await physics_frame
+	_check("a barrel rolling at 2 m/s into a standing sailor knocks them over for %.1f s; above their head: '%s'" % [
+		victim.knocked_left, victim.activity_text()], victim.knocked_left > 0.0 and victim.activity_text() == Tuning.TEXT_KNOCKED)
+	game.free()
+	_check("holding the button: next scoop after %.1f s; tapping it: already after %.1f s" % [
+		Tuning.BAIL_SCOOP_SECONDS, Tuning.BAIL_TAP_SECONDS],
+		Main_script.scoop_allowed(Tuning.BAIL_SCOOP_SECONDS, false)
+		and not Main_script.scoop_allowed(Tuning.BAIL_TAP_SECONDS, false)
+		and Main_script.scoop_allowed(Tuning.BAIL_TAP_SECONDS, true)
+		and not Main_script.scoop_allowed(Tuning.BAIL_TAP_SECONDS * 0.5, true))
+	var spouter: RigidBody3D = Ship.new()
+	root.add_child(spouter)
+	await _run_seconds(10.0)
+	var deep_hole = spouter.add_leak(Vector2(0.0, 0.0))
+	var shallow_hole = spouter.add_leak(Vector2(_side, 0.0))
+	var deep_depth := _hole_depth(spouter, deep_hole)
+	await physics_frame
+	_check("a hole %.3f m under the sea spouts %.3f m high; a shallower hole spouts %.3f m" % [
+		deep_depth, deep_hole.jet_height, shallow_hole.jet_height],
+		absf(deep_hole.jet_height - deep_depth) < 0.01 and shallow_hole.jet_height < deep_hole.jet_height
+		and shallow_hole.jet_height > 0.0)
+	spouter.free()
+
+	print("\nTEST 29: the wind shifts and big waves come in sets")
+	var windy: RigidBody3D = Ship.new()
+	root.add_child(windy)
+	windy.sea.amplitude = 0.2
+	await physics_frame
+	var off_before: float = rad_to_deg(windy.heading_error())
+	windy.sea.shift_wind(40.0)
+	await _run_seconds(1.0)
+	var off_soon: float = absf(rad_to_deg(windy.heading_error()))
+	windy.free()
+	windy = Ship.new()
+	root.add_child(windy)
+	windy.sea.shift_wind(40.0)
+	windy.sea.advance(40.0 / Tuning.WIND_TURN_DEGREES_PER_SECOND + 1.0)
+	await physics_frame
+	_check("bow into the waves (%.0f degrees off); the wind shifts 40 degrees: after 1 s the waves have swung %.0f degrees, in the end %.0f" % [
+		off_before, off_soon, absf(rad_to_deg(windy.sea.direction.angle_to(Tuning.WAVE_DIRECTION)))],
+		absf(off_before) < 0.5 and off_soon > 5.0 and off_soon < 12.0
+		and absf(absf(rad_to_deg(windy.sea.direction.angle_to(Tuning.WAVE_DIRECTION))) - 40.0) < 0.5)
+	windy.free()
+	game = _new_game()
+	await _run_seconds(1.0)
+	var before_set: float = game.ship.sea.amplitude
+	game.start_big_waves()
+	await _run_seconds(3.0)
+	var during_set: float = game.ship.sea.amplitude
+	await _run_seconds(Tuning.BIG_WAVE_SECONDS)
+	_check("a set of big waves: wave height goes from %.2f m to %.2f m and back to %.2f m" % [
+		before_set * 2.0, during_set * 2.0, game.ship.sea.amplitude * 2.0],
+		during_set > before_set + Tuning.BIG_WAVE_EXTRA * 0.9 and game.ship.sea.amplitude < before_set + 0.05)
 	game.free()
 
 

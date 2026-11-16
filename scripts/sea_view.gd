@@ -41,7 +41,6 @@ func _init() -> void:
 	shader.code = SHADER
 	_material.shader = shader
 	_material.set_shader_parameter("wavelength", Tuning.WAVE_LENGTH)
-	_material.set_shader_parameter("direction", Tuning.WAVE_DIRECTION)
 	material_override = _material
 
 
@@ -49,4 +48,5 @@ func _init() -> void:
 func show_sea(sea, storm: float) -> void:
 	_material.set_shader_parameter("amplitude", sea.amplitude)
 	_material.set_shader_parameter("phase", sea.phase)
+	_material.set_shader_parameter("direction", sea.direction)
 	_material.set_shader_parameter("color", Tuning.WATER_COLOR.lerp(Tuning.SEA_STORM_COLOR, storm))

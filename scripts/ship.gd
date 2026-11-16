@@ -219,7 +219,7 @@ func sea_height_at_local(point: Vector3) -> float:
 ## 0 = bow into the waves, a quarter turn = sideways to them.
 func heading_error() -> float:
 	var bow := -global_transform.basis.z
-	var into: Vector2 = -Tuning.WAVE_DIRECTION
+	var into: Vector2 = -sea.direction
 	return atan2(into.y * bow.x - into.x * bow.z, into.x * bow.x + into.y * bow.z)
 
 
@@ -290,6 +290,20 @@ func _inside_level_at(point: Vector3) -> float:
 	return (global_transform * point).y + _surface_height - _surface_normal.dot(point)
 
 
+## The head that drives a leak: how far the sea stands above the hole, or
+## above the inside water when that covers the hole. In metres.
+func leak_head(leak) -> float:
+	var hole_height: float = (global_transform * leak.position).y
+	return sea_height_at_local(leak.position) - maxf(hole_height, _inside_level_at(leak.position))
+
+
+## Gravity as felt on the ship's floor: x and y = the pull along the floor
+## (to starboard, to the stern), z = the pull pressing onto the floor.
+func floor_gravity() -> Vector3:
+	var local := global_transform.basis.transposed() * Vector3(0.0, -Tuning.GRAVITY, 0.0)
+	return Vector3(local.x, local.z, -local.y)
+
+
 ## Water pouring over the hull's top edge right now, in m^3 per second.
 ## Positive = the sea comes in, negative = inside water pours out. The weir
 ## equation is applied in both directions at every point along the edge.
@@ -329,6 +343,7 @@ func _physics_process(delta: float) -> void:
 	leak_inflow = 0.0
 	for leak in leaks:
 		leak_inflow += leak_flow(leak)
+		leak.show_jet(Laws.jet_height(leak_head(leak)))
 	add_water(leak_inflow * delta)
 	# Water pouring over the hull's edge, in or out.
 	sea.advance(delta)
@@ -366,7 +381,7 @@ func _physics_process(delta: float) -> void:
 	var water := Laws.hull_water_forces(global_transform, linear_velocity, angular_velocity,
 		_cells, _cell_parts, Tuning.HULL_CELL, Tuning.WATER_LEVEL, Tuning.WATER_DENSITY,
 		Tuning.GRAVITY, Tuning.WATER_DAMPING_RATE, sea.amplitude, Tuning.WAVE_LENGTH,
-		Tuning.WAVE_DIRECTION, sea.phase)
+		sea.direction, sea.phase)
 	force += water["force"]
 	turning += water["torque"]
 	displaced_water_mass = water["displaced_mass"]

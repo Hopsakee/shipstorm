@@ -10,6 +10,10 @@ const HullShape = preload("res://scripts/hull_shape.gd")
 var deck_position := Vector2.ZERO
 ## Seconds since this sailor's last scoop with the bucket.
 var bail_clock := 0.0
+## How fast the sailor is sliding over a leaning deck, in m/s (zero = standing firm).
+var slide_velocity := Vector2.ZERO
+## Seconds left in which a knocked-over sailor cannot do anything.
+var knocked_left := 0.0
 var _marker: MeshInstance3D
 var _shout: Label3D
 var _activity: Label3D

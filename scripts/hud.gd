@@ -41,7 +41,7 @@ func _ready() -> void:
 	_status = _label(Vector2(16, 10), 22)
 	_help = _label(Vector2(16, 44), 14)
 	_help.text = "Move: stick, or arrows / WASD\n" \
-		+ "Action (patch, bail, hold wheel): A, or Space\n" \
+		+ "Action (patch, bail, hold wheel): A, or Space. Tap to bail faster\n" \
 		+ "Wake Jesus: hold Y, or Enter, next to him\n" \
 		+ "Tab: next sailor     F1: physics numbers\n" \
 		+ "Test keys: L leak, K big waves, O barrel loose,\n" \
@@ -158,13 +158,15 @@ static func flash_strength(danger: float) -> float:
 
 
 func show_state(danger: float, water_danger: float, litres: float, storm_level: int, seconds: float,
-		heading_error: float, jesus_text: String, details: String) -> void:
+		heading_error: float, wave_direction: Vector2, bow_direction: Vector2,
+		jesus_text: String, details: String) -> void:
 	_bar.value = water_danger
 	_bar_text.text = bar_text(water_danger, litres)
 	_status.text = "Storm level %d of %d      Time %s" % [storm_level, Tuning.STORM_MAX_LEVEL, time_text(seconds)]
 	_details.text = details
 	_jesus.text = jesus_text
-	_compass.heading_error = heading_error
+	_compass.wave_direction = wave_direction
+	_compass.bow_direction = bow_direction
 	_compass.queue_redraw()
 	_compass_text.text = "Bow is %.0f degrees off the waves" % absf(rad_to_deg(heading_error))
 	var strength := flash_strength(danger)

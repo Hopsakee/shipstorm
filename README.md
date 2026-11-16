@@ -15,6 +15,7 @@ Needs Godot 4.7.2 stable (Linux).
 |---|---|---|
 | Walk | left stick or d-pad | arrow keys or WASD |
 | Action: patch a leak, bail, hold the wheel | hold A | hold Space |
+| Bail faster | tap A | tap Space |
 | Steer while holding the wheel | stick left / right | left / right |
 | Push the barrel | walk against it | walk against it |
 | Wake Jesus (stand next to him) | hold Y for 2 seconds | hold Enter for 2 seconds |
@@ -24,6 +25,6 @@ Needs Godot 4.7.2 stable (Linux).
 
 Gamepads 1-4 control sailors 1-4. Sailors without a player are played by bots.
 
-Test keys for trying things alone: L makes a leak, K makes big waves for a few
-seconds, O breaks the barrel loose, B switches the bots on and off, + and -
+Test keys for trying things alone: L makes a leak, K sends a set of big
+waves, O breaks the barrel loose, B switches the bots on and off, + and -
 make the storm build up faster or slower.
