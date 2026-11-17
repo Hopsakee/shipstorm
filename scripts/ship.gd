@@ -8,6 +8,10 @@ extends RigidBody3D
 ##   - the braking of the water on every wet hull cell (damping),
 ##   - the weight of the water inside the hull, which lies level and so
 ##     gathers on the low side (hydrostatic equilibrium).
+## Leaks let water in through holes in the hull (Torricelli's law). Where the
+## sea stands higher than the hull's edge, water pours in over it (weir
+## equation). Waves turn the ship sideways (Munk moment) unless a sailor
+## pushes the steering oar the other way.
 ## Floating, heeling and righting follow from these; there is no separate
 ## stability formula.
 
@@ -15,8 +19,27 @@ const Tuning = preload("res://scripts/tuning.gd")
 const Laws = preload("res://scripts/physics_laws.gd")
 const HullShape = preload("res://scripts/hull_shape.gd")
 const Sailor = preload("res://scripts/sailor.gd")
+const Leak = preload("res://scripts/leak.gd")
+const Sea = preload("res://scripts/sea.gd")
 
 var sailors: Array = []
+## The open leaks.
+var leaks: Array = []
+## Water coming in through all leaks together right now, in m^3 per second.
+var leak_inflow := 0.0
+## Water coming in over the hull's edge right now, in m^3 per second (negative = pouring out).
+var rim_inflow := 0.0
+## The sea the ship floats on.
+var sea := Sea.new()
+## Heavy things lying in the ship (the barrel, Jesus). Each presses down where it lies.
+var cargo: Array = []
+## Steering oar: -1 = pushed fully to turn the bow left, +1 = fully right, 0 = nobody steering.
+var steer_input := 0.0
+var _rim_points: PackedVector3Array    # points along the hull's top edge
+var _rim_lengths: PackedFloat32Array   # how many metres of edge each point stands for
+var _hull_volume := 0.0                # m^3 of the whole hull, the most water it can push aside
+var _recent_edge_margin := INF         # the closest the edge came to the water lately
+var _edge_memory: Array = []           # edge margins of the last few seconds
 ## Mass of the water the hull pushes aside right now (kg). Updated every physics step.
 var displaced_water_mass := 0.0
 ## Water inside the hull, in cubic metres (1 m^3 = 1000 litres = 1000 kg).
@@ -60,6 +83,9 @@ func _init() -> void:
 	_inner_parts = inner["parts"]
 	for part in _inner_parts:
 		_capacity += part * _cell_volume()
+	for part in _cell_parts:
+		_hull_volume += part * _cell_volume()
+	_build_rim_points()
 	_build_hull_model()
 	_build_water_surface_model()
 	_build_sea_mask()
@@ -97,9 +123,110 @@ func water_mass() -> float:
 	return Laws.displaced_mass(water_volume, Tuning.WATER_DENSITY)
 
 
-## Mass of hull, crew and the water inside.
+## Mass of everything heavy lying in the ship (barrel, Jesus).
+func cargo_mass() -> float:
+	var total := 0.0
+	for thing in cargo:
+		total += thing.mass
+	return total
+
+
+## Mass of hull, crew, cargo and the water inside.
 func total_mass() -> float:
-	return dry_mass() + water_mass()
+	return dry_mass() + cargo_mass() + water_mass()
+
+
+## Puts something heavy in the ship. From then on the ship feels its weight.
+func add_cargo(thing) -> void:
+	add_child(thing)
+	cargo.append(thing)
+
+
+## Law: Archimedes' principle. The ship sinks when its total mass is more
+## than the mass of water the whole hull can push aside. This is the amount
+## of water inside (m^3) at which that happens.
+func sink_volume() -> float:
+	return (Laws.displaced_mass(_hull_volume, Tuning.WATER_DENSITY) - dry_mass() - cargo_mass()) \
+		/ Tuning.WATER_DENSITY
+
+
+## The water gauge: 0 = dry ship, 1 = so much water inside that the ship sinks.
+func water_danger() -> float:
+	return clampf(water_volume / sink_volume(), 0.0, 1.0)
+
+
+## How far the lowest point of the hull's edge is above the sea at that
+## place right now, waves included, in metres. Negative = the sea is coming in.
+func edge_margin() -> float:
+	var lowest := INF
+	for point in _rim_points:
+		var world := global_transform * point
+		lowest = minf(lowest, world.y - sea.height_at(world.x, world.z))
+	return lowest
+
+
+## The edge gauge: 0 = the edge stayed well clear of the waves lately,
+## 1 = the edge went well under the water.
+func edge_danger() -> float:
+	return clampf((Tuning.EDGE_SAFE_MARGIN - _recent_edge_margin)
+		/ (Tuning.EDGE_SAFE_MARGIN - Tuning.EDGE_LOST_MARGIN), 0.0, 1.0)
+
+
+## The danger level that drives all warnings: the worse of the two gauges.
+func danger() -> float:
+	return maxf(water_danger(), edge_danger())
+
+
+## Depth of the inside water at a spot in the ship, in metres (0 = dry there).
+func water_depth_at(spot: Vector2) -> float:
+	if water_volume <= 0.0:
+		return 0.0
+	var floor_point := Vector3(spot.x, HullShape.inner_bottom_y(spot.x), spot.y)
+	return maxf(0.0, _surface_height - _surface_normal.dot(floor_point))
+
+
+## The spot on the centre line or sides where the inside water is deepest
+## right now (the low side), among a few candidate spots.
+func deepest_water_spot() -> Vector2:
+	var best := Vector2.ZERO
+	var best_depth := -1.0
+	var limit := Sailor.walk_limit()
+	for x in [-limit.x, -limit.x * 0.5, 0.0, limit.x * 0.5, limit.x]:
+		for z in [-limit.y * 0.7, 0.0, limit.y * 0.7]:
+			var depth := water_depth_at(Vector2(x, z))
+			if depth > best_depth:
+				best_depth = depth
+				best = Vector2(x, z)
+	return best
+
+
+## One scoop with a bucket at a spot in the ship. Takes out more water where
+## it is deeper, up to a full bucket. Returns the amount taken out (m^3).
+func bail(spot: Vector2) -> float:
+	var scoop := minf(water_volume, Laws.scoop_volume(water_depth_at(spot),
+		Tuning.BUCKET_OPENING_AREA, Tuning.BUCKET_VOLUME))
+	add_water(-scoop)
+	return scoop
+
+
+## Height of the sea surface at a point given in the ship's own directions.
+func sea_height_at_local(point: Vector3) -> float:
+	var world := global_transform * point
+	return sea.height_at(world.x, world.z)
+
+
+## How far the bow points away from "straight into the waves", in radians.
+## 0 = bow into the waves, a quarter turn = sideways to them.
+func heading_error() -> float:
+	var bow := -global_transform.basis.z
+	var into: Vector2 = -sea.direction
+	return atan2(into.y * bow.x - into.x * bow.z, into.x * bow.x + into.y * bow.z)
+
+
+## True when the ship is lost: rolled over, or its top edge is well under the sea.
+func is_sunk() -> bool:
+	var top := global_transform * Vector3(0.0, HullShape.top_y(), 0.0)
+	return is_capsized() or top.y < sea.height_at(top.x, top.z) - Tuning.SUNK_DEPTH
 
 
 ## Draft (depth of the keel under water) that Archimedes predicts for the
@@ -119,7 +246,114 @@ func water_fill_fraction() -> float:
 	return water_volume / _capacity
 
 
-func _physics_process(_delta: float) -> void:
+## Makes a new hole in the hull bottom at a spot in the ship
+## (x = metres to starboard, y = metres towards the stern).
+func add_leak(spot: Vector2):
+	var leak := Leak.new()
+	leak.setup(spot)
+	add_child(leak)
+	leaks.append(leak)
+	return leak
+
+
+## One time step of patching. `holding[i]` says whether sailor i holds the
+## patch button. A leak is worked on when such a sailor stands within reach.
+## Patched leaks disappear. Returns how many leaks were patched this step.
+func patch_leaks(holding: Array, delta: float) -> int:
+	var patched := 0
+	for leak in leaks.duplicate():
+		var worked_on := false
+		for i in sailors.size():
+			if holding[i] and sailors[i].deck_position.distance_to(leak.deck_position) \
+					<= Tuning.LEAK_PATCH_REACH:
+				worked_on = true
+		if leak.patch_step(worked_on, delta):
+			leaks.erase(leak)
+			leak.queue_free()
+			patched += 1
+	return patched
+
+
+## Water coming in through one leak right now, in m^3 per second (Torricelli).
+func leak_flow(leak) -> float:
+	var hole_height: float = (global_transform * leak.position).y
+	var inside_level := _inside_level_at(leak.position)
+	return Laws.hole_inflow(Leak.hole_area(), Tuning.LEAK_DISCHARGE_COEFFICIENT,
+		sea_height_at_local(leak.position), inside_level, hole_height, Tuning.GRAVITY)
+
+
+## Height in the world of the inside water surface straight above or below a
+## point of the ship (minus infinity when the ship is dry).
+func _inside_level_at(point: Vector3) -> float:
+	if water_volume <= 0.0:
+		return -INF
+	return (global_transform * point).y + _surface_height - _surface_normal.dot(point)
+
+
+## The head that drives a leak: how far the sea stands above the hole, or
+## above the inside water when that covers the hole. In metres.
+func leak_head(leak) -> float:
+	var hole_height: float = (global_transform * leak.position).y
+	return sea_height_at_local(leak.position) - maxf(hole_height, _inside_level_at(leak.position))
+
+
+## Gravity as felt on the ship's floor: x and y = the pull along the floor
+## (to starboard, to the stern), z = the pull pressing onto the floor.
+func floor_gravity() -> Vector3:
+	var local := global_transform.basis.transposed() * Vector3(0.0, -Tuning.GRAVITY, 0.0)
+	return Vector3(local.x, local.z, -local.y)
+
+
+## Water pouring over the hull's top edge right now, in m^3 per second.
+## Positive = the sea comes in, negative = inside water pours out. The weir
+## equation is applied in both directions at every point along the edge.
+func rim_flow() -> float:
+	var total := 0.0
+	for i in _rim_points.size():
+		var world := global_transform * _rim_points[i]
+		var coming_in := Laws.weir_flow_per_metre(sea.height_at(world.x, world.z) - world.y,
+			Tuning.RIM_FLOW_COEFFICIENT, Tuning.GRAVITY)
+		var going_out := Laws.weir_flow_per_metre(_inside_level_at(_rim_points[i]) - world.y,
+			Tuning.RIM_FLOW_COEFFICIENT, Tuning.GRAVITY)
+		total += (coming_in - going_out) * _rim_lengths[i]
+	return total
+
+
+## Points along the top edge of the hull, each standing for a piece of edge.
+func _build_rim_points() -> void:
+	var half_beam := HullShape.inner_half_beam()
+	var half_length := HullShape.inner_half_length()
+	var top := HullShape.top_y()
+	var along := maxi(1, roundi(2.0 * half_length / Tuning.RIM_SAMPLE_SPACING))
+	var across := maxi(1, roundi(2.0 * half_beam / Tuning.RIM_SAMPLE_SPACING))
+	for i in along:
+		var z := lerpf(-half_length, half_length, (i + 0.5) / along)
+		for side in [-1.0, 1.0]:
+			_rim_points.append(Vector3(side * half_beam, top, z))
+			_rim_lengths.append(2.0 * half_length / along)
+	for i in across:
+		var x := lerpf(-half_beam, half_beam, (i + 0.5) / across)
+		for end in [-1.0, 1.0]:
+			_rim_points.append(Vector3(x, top, end * half_length))
+			_rim_lengths.append(2.0 * half_beam / across)
+
+
+func _physics_process(delta: float) -> void:
+	# Leaks: water runs in through every hole that lies below the sea surface.
+	leak_inflow = 0.0
+	for leak in leaks:
+		leak_inflow += leak_flow(leak)
+		leak.show_jet(Laws.jet_height(leak_head(leak)))
+	add_water(leak_inflow * delta)
+	# Water pouring over the hull's edge, in or out.
+	sea.advance(delta)
+	rim_inflow = rim_flow()
+	add_water(rim_inflow * delta)
+	# Remember how close the edge came to the water in the last few seconds.
+	_edge_memory.append(edge_margin())
+	if _edge_memory.size() > int(Tuning.EDGE_MEMORY_SECONDS / delta):
+		_edge_memory.pop_front()
+	_recent_edge_margin = _edge_memory.min()
 	var basis := global_transform.basis
 	# Weight of the hull, acting at the hull's centre of mass.
 	var force := Laws.weight_force(Tuning.HULL_MASS, Tuning.GRAVITY)
@@ -132,6 +366,13 @@ func _physics_process(_delta: float) -> void:
 		force += sailor_weight
 		turning += Laws.torque(basis * spot, sailor_weight)
 		turning_resistance += Laws.point_mass_inertia(Tuning.SAILOR_MASS, spot)
+	# Weight of the barrel and of Jesus, acting where they lie.
+	for thing in cargo:
+		var spot: Vector3 = thing.center_of_mass_local()
+		var thing_weight := Laws.weight_force(thing.mass, Tuning.GRAVITY)
+		force += thing_weight
+		turning += Laws.torque(basis * spot, thing_weight)
+		turning_resistance += Laws.point_mass_inertia(thing.mass, spot)
 	# Weight of the water inside the hull, lying level.
 	var inside := _inside_water_forces(basis)
 	force += inside["force"]
@@ -139,10 +380,17 @@ func _physics_process(_delta: float) -> void:
 	# Outside water: buoyancy and damping on every wet hull cell.
 	var water := Laws.hull_water_forces(global_transform, linear_velocity, angular_velocity,
 		_cells, _cell_parts, Tuning.HULL_CELL, Tuning.WATER_LEVEL, Tuning.WATER_DENSITY,
-		Tuning.GRAVITY, Tuning.WATER_DAMPING_RATE)
+		Tuning.GRAVITY, Tuning.WATER_DAMPING_RATE, sea.amplitude, Tuning.WAVE_LENGTH,
+		sea.direction, sea.phase)
 	force += water["force"]
 	turning += water["torque"]
 	displaced_water_mass = water["displaced_mass"]
+	# Waves turn a long hull sideways to them (Munk moment)...
+	turning.y += Laws.munk_moment(Tuning.WATER_DENSITY,
+		Laws.wave_mean_speed_squared(sea.amplitude, Tuning.WAVE_LENGTH, Tuning.GRAVITY),
+		displaced_water_mass / Tuning.WATER_DENSITY, Tuning.TURNING_FACTOR, heading_error())
+	# ...and a sailor on the steering oar pushes back: torque = force times half the ship's length.
+	turning.y -= clampf(steer_input, -1.0, 1.0) * Tuning.STEERING_FORCE * Tuning.HULL_LENGTH * 0.5
 	# Newton's second law needs the whole mass that has to be moved: hull, crew and inside water.
 	mass = total_mass()
 	inertia = turning_resistance
@@ -150,14 +398,18 @@ func _physics_process(_delta: float) -> void:
 	apply_torque(turning)
 
 
-## Finds the level surface of the water inside the hull, lets anything above
-## the lowest point of the rim run overboard, and returns the water's weight.
+## Finds the level surface of the water inside the hull and returns the water's weight.
 func _inside_water_forces(basis: Basis) -> Dictionary:
 	if water_volume <= 0.0:
 		water_center_local = Vector3.ZERO
 		return {"force": Vector3.ZERO, "torque": Vector3.ZERO}
-	# Flowing water lies level with the world; "frozen" water lies level with the ship.
-	_surface_normal = basis.transposed() * Vector3.UP if water_can_flow else Vector3.UP
+	# Flowing water lies level from side to side. The ribs across the hull bottom
+	# stop it from running along the ship, so lengthways it follows the ship.
+	# "Frozen" water (tests only) lies level with the ship in both directions.
+	_surface_normal = Vector3.UP
+	if water_can_flow:
+		var up := basis.transposed() * Vector3.UP
+		_surface_normal = Vector3(up.x, up.y, 0.0).normalized()
 	var arms := PackedVector3Array()
 	var heights := PackedFloat32Array()
 	arms.resize(_inner_cells.size())
@@ -168,15 +420,6 @@ func _inside_water_forces(basis: Basis) -> Dictionary:
 	var cell_height: float = Tuning.HULL_CELL.y
 	_surface_height = Laws.liquid_level(water_volume, heights, _inner_parts, cell_height,
 		_cell_volume(), _surface_height)
-	var rim := INF
-	for side in [-1.0, 1.0]:
-		for end in [-1.0, 1.0]:
-			rim = minf(rim, _surface_normal.dot(Vector3(side * HullShape.inner_half_beam(),
-				HullShape.top_y(), end * HullShape.inner_half_length())))
-	if _surface_height > rim:
-		_surface_height = rim
-		water_volume = Laws.liquid_volume_and_surface(rim, heights, _inner_parts, cell_height,
-			_cell_volume()).x
 	var result := Laws.liquid_weight_forces(_surface_height, arms, heights, _inner_parts,
 		cell_height, _cell_volume(), Tuning.WATER_DENSITY, Tuning.GRAVITY)
 	water_center_local = basis.transposed() * result["center"]

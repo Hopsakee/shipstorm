@@ -23,7 +23,107 @@ const HULL_MODEL_SEGMENTS := 24  # looks only: number of flat strips that draw t
 const WATER_DAMPING_RATE := 2.0  # 1/s, how strongly the water brakes the hull's motion
 
 # --- Water inside the hull ------------------------------------------------------
-const TEST_KEY_WATER_RATE := 0.3     # m^3 per second poured in or scooped out with the temporary test keys
+
+# --- Leaks ----------------------------------------------------------------------
+const LEAK_HOLE_RADIUS := 0.07       # m, radius of the round hole (14 cm across)
+const LEAK_DISCHARGE_COEFFICIENT := 0.6  # how much a sharp-edged hole pinches the jet (0.6 is the textbook value)
+const LEAK_MAX_COUNT := 10           # no new leak appears while this many are open
+const LEAK_PATCH_SECONDS := 2.0      # how long a sailor must hold the button to patch a leak
+const LEAK_PATCH_REACH := 0.8        # m, how close a sailor must stand to a leak to patch it
+const LEAK_POST_HEIGHT := 0.6        # m, looks only: the red post that marks a leak
+const LEAK_POST_RADIUS := 0.07       # m, looks only
+
+# --- Waves and water over the edge ----------------------------------------------
+const WAVE_LENGTH := 16.0            # m, crest to crest
+const WAVE_DIRECTION := Vector2(0.0, 1.0)  # the way the waves travel (x, z): from far away towards the camera
+const RIM_FLOW_COEFFICIENT := 0.6    # how easily water pours over the hull's edge (0.6 is the textbook value)
+const RIM_SAMPLE_SPACING := 0.5      # m, how finely the hull's edge is checked for water coming over
+const SUNK_DEPTH := 0.3              # m the top of the hull must be under the sea before the ship counts as sunk
+
+# --- Turning (yaw) and steering ---------------------------------------------------
+const TURNING_FACTOR := 2.0 # how strongly a long hull is turned sideways to the waves (0.9 is realistic; higher is scaled up for fun)
+const STEERING_FORCE := 1200.0 # N, how hard a sailor can push the steering oar at full stick
+const START_HEADING_OFFSET_DEGREES := 4.0  # the ship starts this far off "bow into the waves", at most
+const WHEEL_SPOT := Vector2(0.0, 1.3)      # where the wheel stands (x to starboard, y towards the stern)
+const WHEEL_REACH := 0.7             # m, how close a sailor must stand to hold the wheel
+
+# --- Storm: gets worse in clear steps -----------------------------------------------
+const STORM_STEP_SECONDS := 15.0 # the storm goes up one level this often
+const STORM_MAX_LEVEL := 12 
+const WAVE_AMPLITUDE_START := 0.08 # m, half the wave height at storm level 1
+const WAVE_AMPLITUDE_PER_LEVEL := 0.06 # m added per storm level
+const LEAK_INTERVAL_START := 16.0 # s between new leaks at storm level 1; divided by the level later on
+const FIRST_LEAK_SECONDS := 4.0 # the first leak comes this soon
+const BARREL_FIRST_LEVEL := 2        # the barrel can break loose from this storm level on
+const BARREL_LOOSE_INTERVAL := 20.0 # s the barrel stays put after being pushed home
+const WAVE_CHANGE_PER_SECOND := 0.06 # m per second: how fast the waves grow to a new storm level's height
+const CALM_SECONDS := 5.0            # how long the storm takes to go quiet after Jesus wakes
+const SINK_END_SECONDS := 4.0        # how long the sinking is shown before the ending text
+
+# --- Wind shifts and big waves: what keeps the sailor at the wheel busy ---------------
+const WIND_SHIFT_EVERY_LEVELS := 2   # the wind (and with it the waves) changes direction every so many storm levels
+const WIND_SHIFT_MIN_DEGREES := 25.0 # smallest change of direction
+const WIND_SHIFT_MAX_DEGREES := 45.0 # largest change of direction
+const WIND_TURN_DEGREES_PER_SECOND := 8.0  # how fast the waves swing round to the new direction
+const BIG_WAVE_FROM_LEVEL := 3       # sets of big waves start at this storm level
+const BIG_WAVE_EVERY_SECONDS := 22.0 # time between sets of big waves
+const BIG_WAVE_WARNING_SECONDS := 3.0  # "Big waves coming!" appears this long before they arrive
+const BIG_WAVE_EXTRA := 0.22         # m added to the wave amplitude during a set
+const BIG_WAVE_SECONDS := 6.0        # how long a set lasts
+const BIG_WAVE_RISE_PER_SECOND := 0.15  # m per second: how fast a set of big waves builds and fades
+
+# --- Slipping on a leaning deck -----------------------------------------------------
+const DECK_GRIP := 0.35              # friction between feet and wet deck: a sailor slips when the deck leans more than about 19 degrees
+const SLIDE_STOP_SPEED := 0.05       # m/s below which a sliding sailor counts as standing again
+
+# --- Bailing ------------------------------------------------------------------------
+const BUCKET_VOLUME := 0.012         # m^3, a full bucket (12 litres)
+const BUCKET_OPENING_AREA := 0.06    # m^2: in shallow water a scoop takes this area times the water depth
+const BAIL_SCOOP_SECONDS := 1.0      # one scoop per this many seconds while holding the button
+const BAIL_TAP_SECONDS := 0.3        # tapping the button scoops faster: at most one scoop per this many seconds
+
+# --- The loose barrel -----------------------------------------------------------------
+const BARREL_MASS := 150.0           # kg
+const BARREL_RADIUS := 0.3           # m
+const BARREL_HOME := Vector2(0.0, -2.2)   # where it belongs (x to starboard, y towards the stern)
+const BARREL_HOME_RADIUS := 0.35     # m: pushed this close to home, it is chocked in place again
+const BARREL_ROLLING_RESISTANCE := 0.03   # rolling friction as a fraction of its weight
+const BARREL_BOUNCE := 0.3           # how much speed it keeps when it hits the hull side
+const BARREL_PUSH_FORCE := 500.0     # N, how hard a sailor pushes it
+const BARREL_TOUCH_MARGIN := 0.1      # m of slack when deciding whether a sailor touches the barrel
+const BARREL_KNOCK_SPEED := 1.0       # m/s: a loose barrel rolling faster than this knocks over a sailor it hits
+const KNOCKED_SECONDS := 1.0         # how long a knocked-over sailor cannot do anything
+const BARREL_KICK_SPEED := 1.0       # m/s it gets when it breaks loose
+
+# --- Jesus -----------------------------------------------------------------------------
+const JESUS_MASS := 80.0             # kg
+const JESUS_SPOT := Vector2(0.0, 2.95)    # asleep in the stern
+const JESUS_REACH := 0.9             # m, how close a sailor must stand to wake him
+const JESUS_WAKE_SECONDS := 2.0      # how long the wake button must be held
+
+# --- Danger warnings ---------------------------------------------------------------------
+const EDGE_SAFE_MARGIN := 0.45       # m: with the hull's edge this far above the waves there is no edge danger
+const EDGE_LOST_MARGIN := -0.2       # m: with the edge this far under the waves the edge danger is at its highest
+const EDGE_MEMORY_SECONDS := 4.0     # the closest the edge came to the water in this many seconds counts
+const DANGER_FLASH_FROM := 0.87      # screen edges flash red from this danger level (0 = dry, 1 = sinks)
+const DANGER_SHOUT_FROM := 0.25      # the crew starts shouting from this danger level
+const SHOUT_EVERY_SECONDS_LOW := 4.0  # s between shouts when the danger has just started
+const SHOUT_EVERY_SECONDS_HIGH := 0.7 # s between shouts just before sinking
+const SHOUT_PANIC_FROM := 0.6        # from this danger level the shouts turn to panic
+const SHOUT_SECONDS := 1.5           # how long a shout stays visible
+const MUSIC_BPM_CALM := 84.0         # music tempo with no danger
+const MUSIC_BPM_PANIC := 190.0       # music tempo just before sinking
+const JESUS_RESTLESS_DEGREES := 14.0 # how far he tosses in his sleep at full danger
+
+# --- Computer-controlled sailors ------------------------------------------------------------
+const BOT_LAZY_REACTION_SECONDS := 4.0    # a lazy bot waits this long before picking up a job
+const BOT_LAZY_SPEED := 0.6          # and walks at this fraction of full speed
+const BOT_WAKER_DANGER := 0.3        # the "wake him early" bot goes for Jesus at this danger level
+const BOT_STEER_FROM_DEGREES := 20.0 # a bot takes the wheel when the bow is this far off the waves
+const BOT_STEER_UNTIL_DEGREES := 4.0  # and lets go of the wheel when the bow is this close to the waves again
+const BOT_STEER_GAIN := 3.0          # how hard a bot pushes the wheel per radian the bow is off
+const BOT_STEER_EASING := 2.0        # how much a bot eases off while the ship is already swinging round
+const BOT_BAIL_FROM_DEPTH := 0.03    # m of water at the deepest spot before a bot starts bailing
 
 # --- Sailors ------------------------------------------------------------------
 const SAILOR_COUNT := 4
@@ -32,6 +132,7 @@ const SAILOR_HEIGHT := 1.6       # m, looks only
 const SAILOR_RADIUS := 0.25      # m, looks only
 const SAILOR_COM_HEIGHT := 0.9   # m above the feet: where a sailor's weight acts
 const SAILOR_WALK_SPEED := 2.0   # m/s
+const SAILOR_BODY_RADIUS := 0.3   # m: sailors cannot stand closer together than twice this
 const DECK_EDGE_MARGIN := 0.4    # m a sailor stays away from the hull sides and ends
 const SAILOR_START_SPACING := 1.0  # m between sailors along the centreline at the start
 
@@ -49,12 +150,54 @@ const SAILOR_COLORS := [
 	Color(0.7, 0.4, 0.9),   # sailor 4: purple
 ]
 const KEYBOARD_MARKER_COLOR := Color(1, 1, 1)
+const BARREL_COLOR := Color(0.55, 0.35, 0.15)
+const WHEEL_COLOR := Color(0.3, 0.2, 0.1)
+const WHEEL_HELD_COLOR := Color(1.0, 0.8, 0.1)   # the wheel lights up while a sailor holds it
+const WHEEL_TURN_DEGREES := 60.0     # looks only: how far the wheel turns at full stick
+const ACTIVITY_COLOR := Color(1.0, 1.0, 0.6)
+const LABEL_FONT_SIZE := 72           # size of the texts that float above sailors' heads
+const LABEL_OUTLINE_SIZE := 20        # their dark outline, so they stay readable on any background
+const ACTIVITY_FLASH_SECONDS := 0.9  # how long "Bailed 12 litres" stays above a sailor's head
+const JESUS_COLOR := Color(0.95, 0.95, 0.9)
+const SKY_STORM_COLOR := Color(0.12, 0.13, 0.18)
+const SEA_STORM_COLOR := Color(0.07, 0.15, 0.25, 0.85)
+const SEA_MESH_CELLS := 160          # looks only: how finely the sea surface is drawn
+const RAIN_FROM_LEVEL := 3 # rain starts at this storm level
+const LIGHTNING_FROM_LEVEL := 6 # lightning starts at this storm level
+const LIGHTNING_EVERY_SECONDS := 7.0
+const LEAK_JET_COLOR := Color(0.5, 0.75, 1.0)
+const LEAK_JET_RADIUS := 0.05        # m, looks only: thickness of the water jet from a leak
+const LEAK_COLOR := Color(0.9, 0.1, 0.1)
 const INNER_WATER_COLOR := Color(0.1, 0.3, 0.75)
 const BAR_SIZE := Vector2(360.0, 26.0)        # pixels, the water bar on screen
 const BAR_COLOR := Color(0.15, 0.4, 0.9)
 const BAR_BACK_COLOR := Color(1.0, 1.0, 1.0, 0.6)
 const WATER_PLANE_SIZE := 200.0  # m
-const CAMERA_POSITION := Vector3(0.0, 5.0, 9.0)   # behind and above the stern
-const CAMERA_LOOK_AT := Vector3(0.0, 0.3, 0.0)
+const CAMERA_POSITION := Vector3(0.0, 11.0, 7.5)   # behind and above the stern
+const CAMERA_LOOK_AT := Vector3(0.0, 0.0, 0.4)
 const CAMERA_FOV := 50.0         # degrees
 const SUN_ROTATION_DEGREES := Vector3(-50.0, -30.0, 0.0)
+
+# --- Texts on screen ---------------------------------------------------------------------------
+const TEXT_CALM_TITLE := "\"Peace! Be still!\""
+const TEXT_CALM_BODY := "The wind dropped and the sea went completely calm.\nYou tried on your own for %s."
+const TEXT_SUNK_TITLE := "The ship went down..."
+const TEXT_SUNK_BODY := "You tried on your own for %s.\nThere was someone asleep in the stern. He is never angry to be woken."
+const TEXT_PLAY_AGAIN := "Press Enter or Start to play again"
+# What appears above a sailor's head while they work.
+const TEXT_WIND_SHIFT := "The wind shifts!"
+const TEXT_BIG_WAVE := "Big waves coming!"
+const TEXT_KNOCKED := "Ouch!"
+const TEXT_SLIPPING := "Whoa!"
+const TEXT_PATCHING := "Patching %d%%"
+const TEXT_STEERING := "Steering"
+const TEXT_STEERING_LEFT := "<< Steering left"
+const TEXT_STEERING_RIGHT := "Steering right >>"
+const TEXT_BAILED := "Bailed %.0f litres"
+const TEXT_NO_WATER := "No water here"
+const TEXT_WAKING := "Waking him %d%%"
+const TEXT_HINT_PATCH := "Hold Space / A to patch"
+const TEXT_HINT_WHEEL := "Hold Space / A to steer"
+const TEXT_HINT_WAKE := "Hold Enter / Y to wake him"
+const SHOUTS_LOW := ["Bail!", "A leak!", "Hold on!", "Water!"]
+const SHOUTS_HIGH := ["We're sinking!", "HELP!", "Wake him!", "We're going down!"]

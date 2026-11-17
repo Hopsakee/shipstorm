@@ -43,6 +43,13 @@ static func inner_bottom_y(x: float) -> float:
 		+ inner_depth * pow(absf(x) / inner_half_beam(), Tuning.HULL_ROUNDNESS)
 
 
+## How steeply the inside floor rises sideways at position x (rise per metre).
+static func inner_bottom_slope(x: float) -> float:
+	var inner_depth: float = Tuning.HULL_DEPTH - Tuning.HULL_SHELL_THICKNESS
+	return signf(x) * inner_depth * Tuning.HULL_ROUNDNESS / inner_half_beam() \
+		* pow(absf(x) / inner_half_beam(), Tuning.HULL_ROUNDNESS - 1.0)
+
+
 ## Is this point part of the hull as the outside water sees it?
 static func is_in_hull(point: Vector3) -> bool:
 	return absf(point.x) <= half_beam() and absf(point.z) <= Tuning.HULL_LENGTH * 0.5 \
