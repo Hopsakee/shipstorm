@@ -17,8 +17,9 @@ const Hud = preload("res://scripts/hud.gd")
 const GameAudio = preload("res://scripts/audio.gd")
 const SeaView = preload("res://scripts/sea_view.gd")
 const Laws = preload("res://scripts/physics_laws.gd")
+const Models = preload("res://scripts/models.gd")
 
-enum State { PLAYING, CALMING, SINKING, ENDED }
+enum State { READY, PLAYING, CALMING, SINKING, ENDED }
 
 # Settings a test or playtest may change before the game is added to the scene.
 var all_bots := false          # true: every sailor is a bot, nobody plays
@@ -27,6 +28,7 @@ var personalities := [Bot.Personality.DILIGENT, Bot.Personality.DILIGENT,
 	Bot.Personality.DILIGENT, Bot.Personality.DILIGENT]
 var random_seed := 0           # 0 = different every time
 var sound_enabled := true
+var skip_intro := false        # true: no start screen, the storm begins at once
 
 var ship: RigidBody3D
 var barrel
@@ -55,6 +57,9 @@ var _big_wave_warned := false
 var _base_amplitude := 0.0       # wave amplitude from the storm level alone
 var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
 var _was_action: Array = []      # whether each sailor held the action button last step
+var _steer_call_clock := 0.0
+## What each sailor did this game, for the scores at the end.
+var stats: Array = []
 var _shout_clock := 0.0
 var _lightning_clock := 0.0
 var _details_shown := false
@@ -62,8 +67,10 @@ var _environment: Environment
 var _sun: DirectionalLight3D
 var _rain: CPUParticles3D
 var _sea_view
-var _wheel: MeshInstance3D
-var _wheel_material: StandardMaterial3D
+var _wheel: Node3D
+var _wheel_glow: MeshInstance3D
+var _sky: ProceduralSkyMaterial
+var _storm_look := 0.0           # how stormy the sky and sea look right now, 0..1
 var _wheel_held := false
 
 
@@ -97,12 +104,22 @@ func _ready() -> void:
 	ship.sea.amplitude = _base_amplitude
 	for i in ship.sailors.size():
 		_was_action.append(false)
+		stats.append({"patched": 0, "bailed": 0.0, "steered": 0.0, "tumbles": 0})
+	if all_bots or skip_intro:
+		state = State.PLAYING
+	else:
+		state = State.READY
+		hud.show_start()
+		hud.set_help_visible(false)
 	_update_keyboard_marker()
 
 
 func _physics_process(delta: float) -> void:
 	ship.steer_input = 0.0
 	match state:
+		State.READY:
+			# Before the storm: everyone can walk around and try the buttons.
+			_crew_step(delta)
 		State.PLAYING:
 			_play_step(delta)
 		State.CALMING:
@@ -120,6 +137,9 @@ func _physics_process(delta: float) -> void:
 ## One time step of the game while the crew is still trying on their own.
 func _play_step(delta: float) -> void:
 	play_seconds += delta
+	# The controls leave the screen once the game is under way (H brings them back).
+	if play_seconds >= Tuning.HELP_SECONDS and play_seconds - delta < Tuning.HELP_SECONDS:
+		hud.set_help_visible(false)
 	storm_seconds += delta * storm_speed
 	if int(play_seconds / 10.0) >= danger_log.size():
 		danger_log.append(ship.danger())
@@ -194,9 +214,16 @@ func _crew_step(delta: float) -> void:
 	var waking := false
 	var steered := false
 	var floor_pull: Vector3 = ship.floor_gravity()
+	# A bot that is already on a job keeps it, so bots do not snatch jobs from each other.
+	for i in count:
+		if all_bots or (bots_enabled and not _is_player(i)):
+			var held = _bots[i].held_job()
+			if held != null and not claims.has(held) and (held is String or ship.leaks.has(held)):
+				claims[held] = i
 	for i in count:
 		var sailor = ship.sailors[i]
 		var controls := _controls(i, claims, delta)
+		var is_bot := not _is_player(i)
 		# A sailor who was knocked over by the barrel cannot do anything for a moment.
 		sailor.knocked_left = maxf(sailor.knocked_left - delta, 0.0)
 		if sailor.knocked_left > 0.0:
@@ -217,6 +244,7 @@ func _crew_step(delta: float) -> void:
 			if not steered:
 				ship.steer_input = controls["steer"]
 				steered = true
+				stats[i]["steered"] += delta
 			doing = Tuning.TEXT_STEERING
 			if controls["steer"] < -0.2:
 				doing = Tuning.TEXT_STEERING_LEFT
@@ -235,21 +263,33 @@ func _crew_step(delta: float) -> void:
 					sailor.knocked_left = Tuning.KNOCKED_SECONDS
 					sailor.slide_velocity = barrel.velocity
 					sailor.flash_activity(Tuning.TEXT_KNOCKED)
+					stats[i]["tumbles"] += 1
 		holding.append(controls["action"] and near_leak)
 		if controls["action"] and near_leak:
-			doing = Tuning.TEXT_PATCHING % roundi(_patch_progress(here, delta) * 100.0)
-		# Bailing: holding the button scoops steadily, tapping it scoops faster.
+			var together := _patch_workers(here) > 0
+			doing = (Tuning.TEXT_PATCHING_TOGETHER if together else Tuning.TEXT_PATCHING) \
+				% roundi(_patch_progress(here, delta) * 100.0)
+		# Bailing: every press of the button is a scoop, so the faster you hit it
+		# the faster the water goes. Holding it down also works, but is the slowest.
+		# A bot scoops at its own steady pace.
+		if is_bot and controls["action"]:
+			var pace: float = Tuning.BOT_BAIL_SCOOPS_PER_SECOND \
+				* (0.5 if _bots[i].personality == Bot.Personality.LAZY else 1.0)
+			pressed_now = sailor.bail_clock >= 1.0 / pace
 		if controls["action"] and not near_leak and not at_wheel \
 				and scoop_allowed(sailor.bail_clock, pressed_now):
 			# One scoop with the bucket where the sailor stands.
 			sailor.bail_clock = 0.0
 			var scoop: float = ship.bail(sailor.deck_position)
 			if scoop > 0.0:
-				sailor.flash_activity(Tuning.TEXT_BAILED % (scoop * 1000.0))
+				sailor.count_scoop(scoop)
+				stats[i]["bailed"] += scoop * 1000.0
 				if audio != null:
-					audio.scoop_plop()
+					audio.scoop_plop(sailor.bail_rate())
 			else:
 				sailor.flash_activity(Tuning.TEXT_NO_WATER)
+		if doing == "" and sailor.bail_rate() > 0.0:
+			doing = Tuning.TEXT_BAILING_RATE % (sailor.bail_rate() * 1000.0)
 		var near_jesus: bool = here.distance_to(jesus.deck_position) <= Tuning.JESUS_REACH
 		if controls["wake"] and near_jesus:
 			waking = true
@@ -266,8 +306,21 @@ func _crew_step(delta: float) -> void:
 		sailor.show_activity(doing)
 	_keep_sailors_apart()
 	_wheel_held = steered
-	if ship.patch_leaks(holding, delta) > 0 and audio != null:
-		audio.patched_ding()
+	for workers in ship.patch_leaks(holding, delta):
+		for worker in workers:
+			stats[worker]["patched"] += 1
+		if audio != null:
+			audio.patched_ding()
+	# With players in the game the bots leave the wheel alone, but they do call for it.
+	_steer_call_clock += delta
+	if not all_bots and bots_enabled and not steered and ship.sea.amplitude > 0.0 \
+			and absf(rad_to_deg(ship.heading_error())) > Tuning.BOT_STEER_FROM_DEGREES \
+			and _steer_call_clock >= Tuning.BOT_CALL_STEER_SECONDS and state == State.PLAYING:
+		_steer_call_clock = 0.0
+		for i in count:
+			if not _is_player(i):
+				ship.sailors[i].shout(Tuning.TEXT_CALL_STEER)
+				break
 	barrel.step(delta, ship.global_transform.basis, pushes)
 	if jesus.wake_step(waking, delta):
 		wake_jesus()
@@ -292,6 +345,7 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 		after = Vector2.ZERO
 	if before == Vector2.ZERO and after.length() > 0.0:
 		sailor.flash_activity(Tuning.TEXT_SLIPPING)
+		stats[ship.sailors.find(sailor)]["tumbles"] += 1
 	if after.length() < Tuning.SLIDE_STOP_SPEED and change.length() == 0.0:
 		after = Vector2.ZERO
 	var goal: Vector2 = sailor.deck_position + after * delta
@@ -327,6 +381,52 @@ func _keep_sailors_apart() -> void:
 				b.place(b.deck_position + way * overlap * (1.0 - a_share))
 
 
+## How many other sailors are already working on the leak next to this spot.
+func _patch_workers(spot: Vector2) -> int:
+	var others := 0
+	for leak in ship.leaks:
+		if spot.distance_to(leak.deck_position) <= Tuning.LEAK_PATCH_REACH:
+			for i in ship.sailors.size():
+				var other: Vector2 = ship.sailors[i].deck_position
+				if other != spot and _was_action[i] \
+						and other.distance_to(leak.deck_position) <= Tuning.LEAK_PATCH_REACH:
+					others += 1
+	return others
+
+
+## The storm begins: the start screen goes away and the clock starts.
+func start_game() -> void:
+	if state == State.READY:
+		state = State.PLAYING
+		hud.hide_start()
+		hud.set_help_visible(true)
+
+
+## The scores at the end: one line per sailor, with an award for whoever did
+## most of each job.
+func score_text() -> String:
+	var awards := {"bailed": Tuning.AWARD_BAILER, "patched": Tuning.AWARD_PATCHER,
+		"steered": Tuning.AWARD_STEERER, "tumbles": Tuning.AWARD_TUMBLER}
+	var titles := []
+	for i in stats.size():
+		titles.append([])
+	for what in awards:
+		var best := 0
+		for i in stats.size():
+			if stats[i][what] > stats[best][what]:
+				best = i
+		if stats[best][what] > 0:
+			titles[best].append(awards[what])
+	var lines := []
+	for i in stats.size():
+		var line := "%s: %d leaks patched, %.0f litres bailed, %.0f s at the wheel" % [
+			Tuning.SAILOR_NAMES[i], stats[i]["patched"], stats[i]["bailed"], stats[i]["steered"]]
+		if titles[i].size() > 0:
+			line += "   *" + ", ".join(titles[i]) + "*"
+		lines.append(line)
+	return "\n".join(lines)
+
+
 ## How far along the patching of the leak next to this spot is, 0 to 1.
 func _patch_progress(spot: Vector2, delta: float) -> float:
 	var most := 0.0
@@ -339,7 +439,7 @@ func _patch_progress(spot: Vector2, delta: float) -> float:
 ## What sailor i wants to do this step: from a player's controller or keyboard, or from a bot.
 func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
 	if all_bots or (bots_enabled and not _is_player(index)):
-		return _bots[index].decide(index, ship, barrel, jesus, claims, delta)
+		return _bots[index].decide(index, ship, barrel, jesus, claims, delta, all_bots)
 	if not _is_player(index):
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	var stick := _input_direction(index)
@@ -438,13 +538,15 @@ func wake_jesus() -> void:
 
 func _end(title: String, body: String) -> void:
 	state = State.ENDED
-	hud.show_ending(title, body % Hud.time_text(play_seconds))
+	hud.show_ending(title, body % Hud.time_text(play_seconds), score_text())
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START \
-			and state == State.ENDED:
-		get_tree().reload_current_scene()
+	if event is InputEventJoypadButton and event.pressed and event.button_index == JOY_BUTTON_START:
+		if state == State.ENDED:
+			get_tree().reload_current_scene()
+		elif state == State.READY:
+			start_game()
 	if not (event is InputEventKey and event.pressed and not event.echo):
 		return
 	match event.physical_keycode:
@@ -453,6 +555,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_ENTER:
 			if state == State.ENDED:
 				get_tree().reload_current_scene()
+			elif state == State.READY:
+				start_game()
+		KEY_H:
+			hud.set_help_visible(not hud.is_help_visible())
 		KEY_F1:
 			_details_shown = not _details_shown
 			hud.set_details_visible(_details_shown)
@@ -513,43 +619,59 @@ func _process(delta: float) -> void:
 ## Looks only: the sky darkens with the storm, rain and lightning come at
 ## higher levels, and everything clears when the storm is calmed.
 func _weather_step(delta: float) -> void:
-	var calm := state == State.CALMING or ended_by == "calm"
+	var calm := state == State.CALMING or ended_by == "calm" or state == State.READY
 	var storm := 0.0 if calm else Storm.strength(storm_level)
-	var sky: Color = _environment.background_color.lerp(
-		Tuning.SKY_COLOR.lerp(Tuning.SKY_STORM_COLOR, storm), minf(delta * 1.5, 1.0))
-	_environment.background_color = sky
-	_environment.fog_light_color = sky
-	_environment.ambient_light_energy = lerpf(0.5, 0.25, storm)
-	_sun.light_energy = move_toward(_sun.light_energy, lerpf(1.0, 0.35, storm), delta * 2.0)
+	_storm_look = move_toward(_storm_look, storm, delta * 0.5)
+	var top: Color = Tuning.SKY_TOP_COLOR.lerp(Tuning.SKY_STORM_TOP_COLOR, _storm_look)
+	var horizon: Color = Tuning.SKY_HORIZON_COLOR.lerp(Tuning.SKY_STORM_HORIZON_COLOR, _storm_look)
+	_sky.sky_top_color = top
+	_sky.sky_horizon_color = horizon
+	_sky.ground_horizon_color = horizon
+	_sky.ground_bottom_color = top
+	_environment.fog_light_color = horizon
+	_environment.ambient_light_energy = lerpf(0.5, 0.4, _storm_look)
+	_sun.light_energy = move_toward(_sun.light_energy, lerpf(0.85, 0.3, _storm_look), delta * 3.0)
 	_rain.emitting = not calm and storm_level >= Tuning.RAIN_FROM_LEVEL
 	if not calm and state == State.PLAYING and storm_level >= Tuning.LIGHTNING_FROM_LEVEL:
 		_lightning_clock += delta
 		if _lightning_clock >= Tuning.LIGHTNING_EVERY_SECONDS:
 			_lightning_clock = _random.randf_range(0.0, Tuning.LIGHTNING_EVERY_SECONDS * 0.5)
-			_sun.light_energy = 6.0
-	_sea_view.show_sea(ship.sea, storm)
-	# The wheel lights up and turns while a sailor holds it.
-	_wheel_material.albedo_color = Tuning.WHEEL_HELD_COLOR if _wheel_held else Tuning.WHEEL_COLOR
-	_wheel.basis = Basis(Vector3.RIGHT, PI * 0.5) \
-		* Basis(Vector3.UP, deg_to_rad(ship.steer_input * Tuning.WHEEL_TURN_DEGREES))
+			_sun.light_energy = Tuning.LIGHTNING_FLASH_ENERGY
+			if audio != null:
+				audio.thunder()
+	_sea_view.show_sea(ship.sea, _storm_look)
+	# The wheel turns with the stick, and a yellow ring lights up while a sailor holds it.
+	_wheel_glow.visible = _wheel_held
+	_wheel.rotation.z = -deg_to_rad(ship.steer_input * Tuning.WHEEL_TURN_DEGREES)
 
 
 func _build_world() -> void:
+	_sky = ProceduralSkyMaterial.new()
+	_sky.sky_top_color = Tuning.SKY_TOP_COLOR
+	_sky.sky_horizon_color = Tuning.SKY_HORIZON_COLOR
+	_sky.ground_horizon_color = Tuning.SKY_HORIZON_COLOR
+	_sky.ground_bottom_color = Tuning.SKY_TOP_COLOR
+	_sky.sun_angle_max = 0.0
+	var sky := Sky.new()
+	sky.sky_material = _sky
 	_environment = Environment.new()
-	_environment.background_mode = Environment.BG_COLOR
-	_environment.background_color = Tuning.SKY_COLOR
+	_environment.background_mode = Environment.BG_SKY
+	_environment.sky = sky
 	_environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	_environment.ambient_light_color = Color.WHITE
 	_environment.ambient_light_energy = 0.5
+	_environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
 	_environment.fog_enabled = true
-	_environment.fog_light_color = Tuning.SKY_COLOR
-	_environment.fog_density = 0.012
+	_environment.fog_light_color = Tuning.SKY_HORIZON_COLOR
+	_environment.fog_density = 0.008
 	var world := WorldEnvironment.new()
 	world.environment = _environment
 	add_child(world)
 
 	_sun = DirectionalLight3D.new()
 	_sun.rotation_degrees = Tuning.SUN_ROTATION_DEGREES
+	_sun.shadow_enabled = true
+	_sun.directional_shadow_max_distance = 40.0
 	add_child(_sun)
 
 	var camera := Camera3D.new()
@@ -562,7 +684,7 @@ func _build_world() -> void:
 
 	# Rain: thin streaks falling over the ship.
 	_rain = CPUParticles3D.new()
-	_rain.amount = 500
+	_rain.amount = 900
 	_rain.lifetime = 1.0
 	_rain.emitting = false
 	_rain.position = Vector3(0.0, 9.0, 0.0)
@@ -584,35 +706,19 @@ func _build_world() -> void:
 	add_child(_rain)
 
 
-## Looks only: the wheel on its post.
+## Looks only: the wheel on its post, with a yellow ring that shows when it is held.
 func _build_wheel() -> void:
 	var spot: Vector2 = Tuning.WHEEL_SPOT
-	var post := MeshInstance3D.new()
-	var cylinder := CylinderMesh.new()
-	cylinder.top_radius = 0.05
-	cylinder.bottom_radius = 0.05
-	cylinder.height = 0.9
-	post.mesh = cylinder
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Tuning.WHEEL_COLOR
-	post.material_override = material
-	post.position = Vector3(spot.x, ship.sailors[0].position.y + 0.45, spot.y)
-	ship.add_child(post)
-	_wheel = MeshInstance3D.new()
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.22
-	ring.outer_radius = 0.3
-	_wheel.mesh = ring
-	_wheel_material = StandardMaterial3D.new()
-	_wheel_material.albedo_color = Tuning.WHEEL_COLOR
-	_wheel.material_override = _wheel_material
-	_wheel.rotation_degrees.x = 90.0
-	_wheel.position = post.position + Vector3(0.0, 0.5, 0.0)
-	# A spoke, so you can see the wheel turn.
-	var spoke := MeshInstance3D.new()
-	var bar := BoxMesh.new()
-	bar.size = Vector3(0.56, 0.05, 0.05)
-	spoke.mesh = bar
-	spoke.material_override = _wheel_material
-	_wheel.add_child(spoke)
-	ship.add_child(_wheel)
+	var made := Models.wheel()
+	var root: Node3D = made[0]
+	root.position = Vector3(spot.x, ship.sailors[0].position.y, spot.y)
+	ship.add_child(root)
+	_wheel = made[1]
+	_wheel_glow = Models.ring(root, 0.33, 0.39, Tuning.WHEEL_HELD_COLOR, _wheel.position, Vector3(90.0, 0.0, 0.0))
+	var glow := StandardMaterial3D.new()
+	glow.albedo_color = Tuning.WHEEL_HELD_COLOR
+	glow.emission_enabled = true
+	glow.emission = Tuning.WHEEL_HELD_COLOR
+	glow.emission_energy_multiplier = 2.0
+	_wheel_glow.material_override = glow
+	_wheel_glow.visible = false

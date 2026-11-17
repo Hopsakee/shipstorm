@@ -5,6 +5,10 @@ extends Node3D
 
 const Tuning = preload("res://scripts/tuning.gd")
 const HullShape = preload("res://scripts/hull_shape.gd")
+const Models = preload("res://scripts/models.gd")
+
+## Sent each time this sailor throws a scoop of water overboard.
+signal scooped(volume: float)
 
 ## Spot on the deck: x = metres to starboard (right), y = metres towards the stern.
 var deck_position := Vector2.ZERO
@@ -14,7 +18,14 @@ var bail_clock := 0.0
 var slide_velocity := Vector2.ZERO
 ## Seconds left in which a knocked-over sailor cannot do anything.
 var knocked_left := 0.0
+var _scoops: Array = []   # the scoops of the last second: [seconds ago, cubic metres]
 var _marker: MeshInstance3D
+var _model: Node3D
+var _splash: CPUParticles3D
+var _walking := 0.0        # how fast the sailor walked this step, 0..1
+var _facing := 0.0         # the way the figure looks, as an angle
+var _step_clock := 0.0
+var _dip := 0.0            # the quick bow a sailor makes with each scoop
 var _shout: Label3D
 var _activity: Label3D
 var _flash_text := ""
@@ -23,16 +34,28 @@ var _shout_left := 0.0
 
 
 func setup(index: int) -> void:
-	var body := MeshInstance3D.new()
-	var capsule := CapsuleMesh.new()
-	capsule.radius = Tuning.SAILOR_RADIUS
-	capsule.height = Tuning.SAILOR_HEIGHT
-	body.mesh = capsule
-	body.position.y = Tuning.SAILOR_HEIGHT * 0.5
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Tuning.SAILOR_COLORS[index % Tuning.SAILOR_COLORS.size()]
-	body.material_override = material
-	add_child(body)
+	_model = Models.person(Tuning.SAILOR_COLORS[index % Tuning.SAILOR_COLORS.size()], true)
+	add_child(_model)
+	# Water flung overboard with every scoop.
+	_splash = CPUParticles3D.new()
+	_splash.emitting = false
+	_splash.one_shot = true
+	_splash.explosiveness = 0.9
+	_splash.amount = 14
+	_splash.lifetime = 0.7
+	_splash.position.y = Tuning.SAILOR_HEIGHT * 0.6
+	_splash.spread = 18.0
+	_splash.initial_velocity_min = 4.0
+	_splash.initial_velocity_max = 5.5
+	_splash.gravity = Vector3(0.0, -Tuning.GRAVITY, 0.0)
+	var drop := SphereMesh.new()
+	drop.radius = 0.07
+	drop.height = 0.14
+	_splash.mesh = drop
+	var drop_material := StandardMaterial3D.new()
+	drop_material.albedo_color = Tuning.SPLASH_COLOR
+	_splash.material_override = drop_material
+	add_child(_splash)
 	# Small white ball above the head: shows which sailor the keyboard controls.
 	_marker = MeshInstance3D.new()
 	var ball := SphereMesh.new()
@@ -82,6 +105,9 @@ func place(spot: Vector2) -> void:
 
 ## Walks in a direction (length 0..1) for a time step. Distance = speed * time.
 func walk(direction: Vector2, delta: float) -> void:
+	_walking = direction.limit_length(1.0).length()
+	if _walking > 0.1:
+		_facing = atan2(-direction.x, -direction.y)
 	place(deck_position + direction.limit_length(1.0) * Tuning.SAILOR_WALK_SPEED * delta)
 
 
@@ -109,6 +135,26 @@ func show_activity(text: String) -> void:
 	_activity.visible = shown != ""
 
 
+## Remembers a scoop of water, for the litres-per-second readout.
+func count_scoop(volume: float) -> void:
+	_scoops.append([0.0, volume])
+	# The water flies over the nearest side.
+	var side := 1.0 if deck_position.x >= 0.0 else -1.0
+	_splash.direction = Vector3(side, 1.1, 0.0)
+	_splash.restart()
+	_dip = 1.0
+	scooped.emit(volume)
+
+
+## How fast this sailor is bailing right now: the water scooped in the last
+## second, in cubic metres per second.
+func bail_rate() -> float:
+	var total := 0.0
+	for scoop in _scoops:
+		total += scoop[1]
+	return total
+
+
 ## Shows a short message above the head for a moment, like "Bailed 12 litres".
 func flash_activity(text: String) -> void:
 	_flash_text = text
@@ -120,13 +166,39 @@ func activity_text() -> String:
 	return _activity.text if _activity.visible else ""
 
 
+## The words of the shout above the sailor's head right now ("" = not shouting).
+func shout_text() -> String:
+	return _shout.text if _shout_left > 0.0 else ""
+
+
 func is_shouting() -> bool:
 	return _shout_left > 0.0
 
 
 func _process(delta: float) -> void:
+	for scoop in _scoops:
+		scoop[0] += delta
+	while _scoops.size() > 0 and _scoops[0][0] > 1.0:
+		_scoops.pop_front()
 	_flash_left = maxf(_flash_left - delta, 0.0)
+	_animate(delta)
 	if _shout_left > 0.0:
 		_shout_left -= delta
 		if _shout_left <= 0.0:
 			_shout.visible = false
+
+
+## Looks only: the little figure turns the way it walks, waddles while
+## walking, bows with each scoop, leans when it slips and lies flat when
+## the barrel has knocked it over.
+func _animate(delta: float) -> void:
+	_step_clock += delta * 11.0 * _walking
+	_dip = maxf(_dip - delta * 5.0, 0.0)
+	_model.rotation.y = lerp_angle(_model.rotation.y, _facing, minf(delta * 12.0, 1.0))
+	var lying := knocked_left > 0.0
+	var sliding := slide_velocity.length() > 0.3
+	var lean := -1.45 if lying else (-0.5 if sliding else 0.0)
+	_model.rotation.x = lerp_angle(_model.rotation.x, lean - _dip * 0.5, minf(delta * 14.0, 1.0))
+	_model.rotation.z = sin(_step_clock) * 0.13 * _walking
+	_model.position.y = absf(sin(_step_clock)) * 0.07 * _walking + (0.2 if lying else 0.0)
+	_walking = move_toward(_walking, 0.0, delta * 6.0)

@@ -10,28 +10,25 @@ const Tuning = preload("res://scripts/tuning.gd")
 const Laws = preload("res://scripts/physics_laws.gd")
 const HullShape = preload("res://scripts/hull_shape.gd")
 const Sailor = preload("res://scripts/sailor.gd")
+const Models = preload("res://scripts/models.gd")
 
 var loose := false
 ## Spot in the ship: x = metres to starboard, y = metres towards the stern.
 var deck_position := Vector2.ZERO
 ## Speed over the floor in m/s, same directions.
 var velocity := Vector2.ZERO
+var _turner: Node3D    # looks: turns the barrel to face the way it rolls
+var _roller: Node3D    # looks: spins the barrel as it rolls
 
 
 func setup() -> void:
 	mass = Tuning.BARREL_MASS
 	center_height = Tuning.BARREL_RADIUS
-	var body := MeshInstance3D.new()
-	var cylinder := CylinderMesh.new()
-	cylinder.top_radius = Tuning.BARREL_RADIUS
-	cylinder.bottom_radius = Tuning.BARREL_RADIUS
-	cylinder.height = Tuning.BARREL_RADIUS * 2.4
-	body.mesh = cylinder
-	body.position.y = cylinder.height * 0.5
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Tuning.BARREL_COLOR
-	body.material_override = material
-	add_child(body)
+	_turner = Node3D.new()
+	_turner.position.y = Tuning.BARREL_RADIUS
+	add_child(_turner)
+	_roller = Models.barrel(Tuning.BARREL_RADIUS)
+	_turner.add_child(_roller)
 	_place(Tuning.BARREL_HOME)
 
 
@@ -86,3 +83,10 @@ func step(delta: float, ship_basis: Basis, pushes: Array) -> void:
 ## Is a sailor at this spot close enough to push the barrel?
 func touches(spot: Vector2) -> bool:
 	return spot.distance_to(deck_position) <= Tuning.BARREL_RADIUS + Tuning.SAILOR_BODY_RADIUS + Tuning.BARREL_TOUCH_MARGIN
+
+
+## Looks only: the barrel lies across the way it rolls and spins as fast as it rolls.
+func _process(delta: float) -> void:
+	if velocity.length() > 0.05:
+		_turner.rotation.y = atan2(velocity.x, velocity.y)
+		_roller.rotation.x += velocity.length() / Tuning.BARREL_RADIUS * delta

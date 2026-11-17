@@ -320,6 +320,7 @@ func _leak_tests() -> void:
 func _new_game(bots := false, game_seed := 7):
 	var game = Main.instantiate()
 	game.sound_enabled = false
+	game.skip_intro = true
 	game.random_seed = game_seed
 	game.all_bots = bots
 	game.bots_enabled = bots
@@ -554,12 +555,15 @@ func _game_tests() -> void:
 			closest = minf(closest, game.ship.sailors[i].deck_position.distance_to(game.ship.sailors[j].deck_position))
 	_check("sailors are solid: the two closest stand %.2f m apart" % closest, closest >= 2.0 * Tuning.SAILOR_BODY_RADIUS - 0.01)
 	game.loosen_barrel()
-	await _run_seconds(25.0)
-	_check("a bot pushed the loose barrel back home", not game.barrel.loose)
-	game.ship.rotation.y = deg_to_rad(50.0)
-	game.ship.sea.amplitude = 0.3
+	var chase := 0.0
+	while game.barrel.loose and chase < 60.0:
+		await physics_frame
+		chase += dt
+	_check("a bot pushed the loose barrel back home, after %.0f s" % chase, not game.barrel.loose)
+	game.ship.sea.shift_wind(50.0)
+	game.ship.sea.direction = game.ship.sea.target_direction
 	await _run_seconds(30.0)
-	_check("a bot took the wheel: bow turned 50 degrees off the waves is now %.0f degrees off" % absf(rad_to_deg(game.ship.heading_error())),
+	_check("a bot took the wheel: after the waves swung 50 degrees the bow is now %.0f degrees off" % absf(rad_to_deg(game.ship.heading_error())),
 		absf(rad_to_deg(game.ship.heading_error())) < 20.0)
 	game.free()
 
@@ -577,7 +581,7 @@ func _game_tests() -> void:
 				seen[text.rstrip("0123456789.% ").split(" ")[0]] = text
 	print("  texts seen above the bots' heads in one minute, for example: " + ", ".join(seen.values()))
 	_check("patching shows its progress", seen.has("Patching"))
-	_check("bailing shows the litres of each scoop", seen.has("Bailed"))
+	_check("bailing shows how fast the water goes", seen.has("Bailing"))
 	_check("steering shows at the wheel", seen.has("Steering") or seen.has("<<"))
 	game.free()
 	game = _new_game()
@@ -603,9 +607,6 @@ func _game_tests() -> void:
 	await physics_frame
 	_check("a player next to a leak who is not patching sees the hint '%s'" % player.activity_text(),
 		player.activity_text() == Tuning.TEXT_HINT_PATCH)
-	player.flash_activity(Tuning.TEXT_BAILED % 12.0)
-	await physics_frame
-	_check("a scoop shows '%s' for a moment" % player.activity_text(), player.activity_text() == "Bailed 12 litres")
 	game.free()
 
 	print("\nTEST 27: sailors slip on a deck that leans too far")
@@ -661,6 +662,94 @@ func _game_tests() -> void:
 		absf(deep_hole.jet_height - deep_depth) < 0.01 and shallow_hole.jet_height < deep_hole.jet_height
 		and shallow_hole.jet_height > 0.0)
 	spouter.free()
+
+	print("\nTEST 30: the wheel is for players, leaks go faster together, bailing goes as fast as you tap")
+	game = _new_game()
+	game.bots_enabled = true
+	await physics_frame
+	game.ship.sea.shift_wind(50.0)
+	game.ship.sea.direction = game.ship.sea.target_direction
+	var most_steer := 0.0
+	var calls := 0
+	for step in int(12.0 / dt):
+		await physics_frame
+		most_steer = maxf(most_steer, absf(game.ship.steer_input))
+		for i in range(1, 4):
+			if game.ship.sailors[i].shout_text() == Tuning.TEXT_CALL_STEER:
+				calls += 1
+	_check("with a player in the game, bots leave the wheel alone for 12 s although the bow is %.0f degrees off (most steering by anyone: %.1f)" % [
+		absf(rad_to_deg(game.ship.heading_error())), most_steer], most_steer == 0.0 and absf(rad_to_deg(game.ship.heading_error())) > 40.0)
+	_check("instead a bot calls out '%s'" % Tuning.TEXT_CALL_STEER, calls > 0)
+	game.free()
+	var yard: RigidBody3D = Ship.new()
+	root.add_child(yard)
+	var times := {}
+	for crew in [1, 2, 3]:
+		yard.add_leak(Vector2(0.0, 0.0))
+		for i in 4:
+			yard.sailors[i].place(Vector2(0.3 * (i - 1), 0.0) if i < crew else Vector2(0.0, 3.0))
+		var took := 0.0
+		while yard.leaks.size() > 0 and took < 10.0:
+			yard.patch_leaks([true, true, true, false], dt)
+			took += dt
+		times[crew] = took
+	_check("one sailor patches a leak in %.2f s, two together in %.2f s, three in %.2f s" % [times[1], times[2], times[3]],
+		absf(times[2] - times[1] / 2.0) < 0.05 and absf(times[3] - times[1] / 3.0) < 0.05)
+	yard.free()
+	var scoops := {}
+	for gap in [1.0, 0.5, 0.25, 0.1, 0.05]:
+		var count := 0
+		var since := 99.0
+		var clock := 0.0
+		var next_press := 0.0
+		for step in int(10.0 / dt):
+			var pressed := clock >= next_press
+			if pressed:
+				next_press += gap
+			if Main_script.scoop_allowed(since, pressed):
+				count += 1
+				since = 0.0
+			since += dt
+			clock += dt
+		scoops[gap] = count
+	print("  scoops in 10 s when hitting the button every 1.0 / 0.5 / 0.25 / 0.1 / 0.05 s: %d / %d / %d / %d / %d (holding it down: 10)" % [
+		scoops[1.0], scoops[0.5], scoops[0.25], scoops[0.1], scoops[0.05]])
+	_check("the faster you hit the button the more scoops, up to %.0f a second" % (1.0 / Tuning.BAIL_TAP_SECONDS),
+		scoops[0.5] > scoops[1.0] and scoops[0.25] > scoops[0.5] and scoops[0.1] > scoops[0.25]
+		and scoops[0.05] <= int(10.0 / Tuning.BAIL_TAP_SECONDS) + 1)
+	game = _new_game()
+	await physics_frame
+	var bailer = game.ship.sailors[0]
+	for i in 5:
+		bailer.count_scoop(Tuning.BUCKET_VOLUME)
+	_check("five full scoops within a second read as %.0f litres a second" % (bailer.bail_rate() * 1000.0),
+		is_equal_approx(bailer.bail_rate(), 5.0 * Tuning.BUCKET_VOLUME))
+	await _run_seconds(1.2)
+	_check("a second later the readout is back to %.0f" % (bailer.bail_rate() * 1000.0), bailer.bail_rate() == 0.0)
+
+	print("\nTEST 31: start screen and scores")
+	game.stats[0]["patched"] = 3
+	game.stats[1]["bailed"] = 240.0
+	game.stats[2]["steered"] = 41.0
+	game.stats[3]["tumbles"] = 2
+	print("  scores as shown at the end:\n    " + game.score_text().replace("\n", "\n    "))
+	_check("every sailor gets a line, and the best at each job gets its award",
+		game.score_text().count("\n") == 3 and game.score_text().contains(Tuning.AWARD_PATCHER)
+		and game.score_text().contains(Tuning.AWARD_BAILER) and game.score_text().contains(Tuning.AWARD_STEERER)
+		and game.score_text().contains(Tuning.AWARD_TUMBLER))
+	game.free()
+	game = Main.instantiate()
+	game.sound_enabled = false
+	root.add_child(game)
+	await _run_seconds(3.0)
+	_check("a normal game opens on the start screen: after 3 s the clock is at %.1f s, no leaks, storm level %d" % [
+		game.play_seconds, game.storm_level], game.state == game.State.READY and game.play_seconds == 0.0
+		and game.ship.leaks.size() == 0 and game.hud.is_start_shown())
+	game.start_game()
+	await _run_seconds(1.0)
+	_check("after the start button the storm begins (clock at %.1f s)" % game.play_seconds,
+		game.state == game.State.PLAYING and game.play_seconds > 0.9 and not game.hud.is_start_shown())
+	game.free()
 
 	print("\nTEST 29: the wind shifts and big waves come in sets")
 	var windy: RigidBody3D = Ship.new()

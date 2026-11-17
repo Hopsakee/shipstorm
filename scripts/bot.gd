@@ -12,6 +12,16 @@ enum Personality { DILIGENT, LAZY, WAKER }
 var personality := Personality.DILIGENT
 var job := ""            # what it is doing now: "", "leak", "barrel", "wheel", "bail", "wake"
 var _job_key = null      # which leak, when the job is a leak
+
+
+## What this bot was busy with last step, so the others leave it alone:
+## the leak it was patching, or "wheel" or "barrel". Null when it holds nothing.
+func held_job():
+	if job == "leak":
+		return _job_key
+	if job == "wheel" or job == "barrel":
+		return job
+	return null
 var _waited := 0.0
 
 
@@ -20,7 +30,8 @@ var _waited := 0.0
 ## move = direction to walk in the ship's own directions (length 0..1),
 ## action = hold the action button, wake = hold the wake button,
 ## steer = how far to push the wheel (-1..1).
-func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float) -> Dictionary:
+func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float,
+		may_steer := true) -> Dictionary:
 	var me = ship.sailors[index]
 	var here: Vector2 = me.deck_position
 	var result := {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
@@ -38,7 +49,7 @@ func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float) -
 	var best_job := ""
 	var best_key = null
 	for leak in ship.leaks:
-		if claims.has(leak):
+		if claims.has(leak) and claims[leak] != index:
 			continue
 		var score: float = 100.0 + ship.leak_flow(leak) * 1000.0 - here.distance_to(leak.deck_position) * 3.0
 		if job == "leak" and _job_key == leak:
@@ -49,12 +60,13 @@ func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float) -
 			best_key = leak
 	var off_course := absf(rad_to_deg(ship.heading_error()))
 	var keep_wheel := job == "wheel" and off_course > Tuning.BOT_STEER_UNTIL_DEGREES
-	if not claims.has("wheel") and (off_course > Tuning.BOT_STEER_FROM_DEGREES or keep_wheel):
+	# With a real player in the game the wheel is the players' job: bots keep off it.
+	if may_steer and claims.get("wheel", index) == index and (off_course > Tuning.BOT_STEER_FROM_DEGREES or keep_wheel):
 		var score := 90.0 + off_course + (30.0 if job == "wheel" else 0.0)
 		if score > best_score:
 			best_score = score
 			best_job = "wheel"
-	if barrel != null and barrel.loose and not claims.has("barrel"):
+	if barrel != null and barrel.loose and claims.get("barrel", index) == index:
 		var score := 80.0 + (30.0 if job == "barrel" else 0.0)
 		if score > best_score:
 			best_score = score

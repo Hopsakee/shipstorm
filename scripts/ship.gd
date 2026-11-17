@@ -21,6 +21,7 @@ const HullShape = preload("res://scripts/hull_shape.gd")
 const Sailor = preload("res://scripts/sailor.gd")
 const Leak = preload("res://scripts/leak.gd")
 const Sea = preload("res://scripts/sea.gd")
+const Models = preload("res://scripts/models.gd")
 
 var sailors: Array = []
 ## The open leaks.
@@ -258,19 +259,20 @@ func add_leak(spot: Vector2):
 
 ## One time step of patching. `holding[i]` says whether sailor i holds the
 ## patch button. A leak is worked on when such a sailor stands within reach.
-## Patched leaks disappear. Returns how many leaks were patched this step.
-func patch_leaks(holding: Array, delta: float) -> int:
-	var patched := 0
+## Several sailors on one leak patch it faster. Patched leaks disappear.
+## Returns, for every leak patched this step, the list of sailors who did it.
+func patch_leaks(holding: Array, delta: float) -> Array:
+	var patched := []
 	for leak in leaks.duplicate():
-		var worked_on := false
+		var workers := []
 		for i in sailors.size():
 			if holding[i] and sailors[i].deck_position.distance_to(leak.deck_position) \
 					<= Tuning.LEAK_PATCH_REACH:
-				worked_on = true
-		if leak.patch_step(worked_on, delta):
+				workers.append(i)
+		if leak.patch_step(workers.size(), delta):
 			leaks.erase(leak)
 			leak.queue_free()
-			patched += 1
+			patched.append(workers)
 	return patched
 
 
@@ -515,22 +517,59 @@ func freeboard() -> float:
 func _build_hull_model() -> void:
 	var section := HullShape.outer_section_points()
 	var half_length: float = Tuning.HULL_LENGTH * 0.5
+	var half_beam := HullShape.half_beam()
 	var top := HullShape.top_y()
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# The skin, drawn as planks in two alternating shades, plus a flat plate at each end.
+	var planks := [SurfaceTool.new(), SurfaceTool.new()]
+	for tool in planks:
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in section.size() - 1:
 		var a := section[i]
 		var b := section[i + 1]
+		var tool: SurfaceTool = planks[i % 2]
 		_add_quad(tool, Vector3(a.x, a.y, -half_length), Vector3(b.x, b.y, -half_length),
 			Vector3(b.x, b.y, half_length), Vector3(a.x, a.y, half_length))
 		for end in [-half_length, half_length]:
-			_add_quad(tool, Vector3(a.x, a.y, end), Vector3(b.x, b.y, end),
+			_add_quad(planks[0], Vector3(a.x, a.y, end), Vector3(b.x, b.y, end),
 				Vector3(b.x, top, end), Vector3(a.x, top, end))
-	tool.generate_normals()
+	var shades := [Tuning.WOOD_COLOR, Tuning.WOOD_LIGHT_COLOR]
+	for i in 2:
+		planks[i].generate_normals()
+		_add_mesh(planks[i].commit(), shades[i])
+	# Ribs across the inside of the hull bottom (the ones that keep the water from running along the ship).
+	var inner := HullShape.inner_section_points()
+	var ribs := SurfaceTool.new()
+	ribs.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var z := -HullShape.inner_half_length() + Tuning.RIB_SPACING * 0.5
+	while z < HullShape.inner_half_length():
+		for i in inner.size() - 1:
+			var a := inner[i] + Vector2(0.0, 0.015)
+			var b := inner[i + 1] + Vector2(0.0, 0.015)
+			_add_quad(ribs, Vector3(a.x, a.y, z - 0.04), Vector3(b.x, b.y, z - 0.04),
+				Vector3(b.x, b.y, z + 0.04), Vector3(a.x, a.y, z + 0.04))
+		z += Tuning.RIB_SPACING
+	ribs.generate_normals()
+	_add_mesh(ribs.commit(), Tuning.WOOD_DARK_COLOR)
+	# A dark rail along the top edge, and a post at bow and stern.
+	for side in [-1.0, 1.0]:
+		Models.block(self, Vector3(0.1, 0.08, Tuning.HULL_LENGTH + 0.1), Tuning.WOOD_DARK_COLOR,
+			Vector3(side * half_beam, top, 0.0))
+		Models.block(self, Vector3(Tuning.HULL_BEAM + 0.1, 0.08, 0.1), Tuning.WOOD_DARK_COLOR,
+			Vector3(0.0, top, side * half_length))
+		Models.block(self, Vector3(0.14, Tuning.HULL_DEPTH + 0.4, 0.14), Tuning.WOOD_DARK_COLOR,
+			Vector3(0.0, top - Tuning.HULL_DEPTH * 0.5 + 0.2, side * (half_length + 0.05)))
+	# The mast with its lantern. It weighs nothing in the physics; it is there to be looked at.
+	var mast := Models.mast(Tuning.MAST_HEIGHT)
+	mast.position = Vector3(Tuning.MAST_SPOT.x, HullShape.inner_bottom_y(Tuning.MAST_SPOT.x), Tuning.MAST_SPOT.y)
+	add_child(mast)
+
+
+func _add_mesh(mesh: Mesh, color: Color) -> void:
 	var instance := MeshInstance3D.new()
-	instance.mesh = tool.commit()
+	instance.mesh = mesh
 	var material := StandardMaterial3D.new()
-	material.albedo_color = Tuning.HULL_COLOR
+	material.albedo_color = color
+	material.roughness = 0.9
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
 	instance.material_override = material
 	add_child(instance)
@@ -567,5 +606,8 @@ func _build_water_surface_model() -> void:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = Tuning.INNER_WATER_COLOR
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.roughness = 0.2
+	material.render_priority = -2   # drawn before the invisible lid and the sea
 	instance.material_override = material
 	add_child(instance)

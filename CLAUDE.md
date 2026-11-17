@@ -31,7 +31,8 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 
 ## How to run
 
-- Tests: `./run_tests.sh` (exit code 0 means all passed; takes about five minutes).
+- Tests: `./run_tests.sh` (exit code 0 means all passed; takes about eight minutes, so run it
+  in the background and wait for it).
 - Bot playtests: `./run_playtests.sh 3` lets bot crews play whole games without
   graphics and prints one line per game (how it ended, how long it took, how
   the water level developed). Use it to check balance after tuning changes.
@@ -50,6 +51,8 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   lying in the ship: the loose barrel and the sleeping Jesus.
 - `scripts/storm.gd`: game rules for how the storm grows in steps.
 - `scripts/bot.gd`: computer-controlled sailors and their personalities.
+- `scripts/models.gd`: looks only: builds the figures, barrel, wheel and mast
+  out of simple shapes.
 - `scripts/main.gd`: the game itself: rules, controls, weather, endings.
 - `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
 - `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
