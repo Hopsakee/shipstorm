@@ -18,6 +18,7 @@ const GameAudio = preload("res://scripts/audio.gd")
 const SeaView = preload("res://scripts/sea_view.gd")
 const Laws = preload("res://scripts/physics_laws.gd")
 const Models = preload("res://scripts/models.gd")
+const HullShape = preload("res://scripts/hull_shape.gd")
 
 enum State { READY, PLAYING, CALMING, SINKING, ENDED }
 
@@ -29,9 +30,11 @@ var personalities := [Bot.Personality.DILIGENT, Bot.Personality.DILIGENT,
 var random_seed := 0           # 0 = different every time
 var sound_enabled := true
 var skip_intro := false        # true: no start screen, the storm begins at once
+var idle_seats: Array = []     # playtests: these sailors count as players who do nothing at all
 
 var ship: RigidBody3D
-var barrel
+var barrel                     # the first barrel (kept for tests)
+var barrels: Array = []        # all the barrels
 var jesus
 var hud
 var audio
@@ -49,7 +52,6 @@ var water_log: Array = []      # the water gauge every 10 seconds, for playtest 
 var _bots: Array = []
 var _random := RandomNumberGenerator.new()
 var _leak_clock := 0.0
-var _barrel_clock := 0.0
 var _state_clock := 0.0
 var _big_wave_left := 0.0        # seconds the current set of big waves still lasts
 var _big_wave_clock := 0.0       # seconds since the last set
@@ -70,6 +72,8 @@ var _sea_view
 var _wheel: Node3D
 var _wheel_glow: MeshInstance3D
 var _sky: ProceduralSkyMaterial
+var _camera: Camera3D
+var _camera_high := 1.0          # 1 = the high playing view, 0 = the low view from astern
 var _storm_look := 0.0           # how stormy the sky and sea look right now, 0..1
 var _wheel_held := false
 
@@ -83,9 +87,12 @@ func _ready() -> void:
 	if is_zero_approx(ship.rotation.y):
 		ship.rotation.y = deg_to_rad(Tuning.START_HEADING_OFFSET_DEGREES)
 	add_child(ship)
-	barrel = Barrel.new()
-	barrel.setup()
-	ship.add_cargo(barrel)
+	for i in Tuning.BARREL_HOMES.size():
+		var one := Barrel.new()
+		one.setup(Tuning.BARREL_HOMES[i], Tuning.BARREL_START_ROPES[i])
+		ship.add_cargo(one)
+		barrels.append(one)
+	barrel = barrels[0]
 	jesus = Jesus.new()
 	jesus.setup()
 	ship.add_cargo(jesus)
@@ -109,6 +116,7 @@ func _ready() -> void:
 		state = State.PLAYING
 	else:
 		state = State.READY
+		_camera_high = 0.0
 		hud.show_start()
 		hud.set_help_visible(false)
 	_update_keyboard_marker()
@@ -179,11 +187,10 @@ func _play_step(delta: float) -> void:
 		if ship.leaks.size() < Tuning.LEAK_MAX_COUNT:
 			spawn_leak()
 
-	# The barrel breaks loose now and then.
-	if not barrel.loose and storm_level >= Tuning.BARREL_FIRST_LEVEL:
-		_barrel_clock += delta * storm_speed
-		if _barrel_clock >= Tuning.BARREL_LOOSE_INTERVAL:
-			loosen_barrel()
+	# The barrels' ropes work loose in the storm. A barrel whose rope has gone slack breaks free.
+	for one in barrels:
+		if one.wear_rope(delta * storm_speed):
+			one.break_loose(Vector2.RIGHT.rotated(_random.randf_range(0.0, TAU)))
 
 	_crew_step(delta)
 
@@ -211,25 +218,37 @@ func _crew_step(delta: float) -> void:
 	var claims := {}
 	var holding := []
 	var pushes := []
+	for barrel_i in barrels.size():
+		pushes.append([])
 	var waking := false
 	var steered := false
 	var floor_pull: Vector3 = ship.floor_gravity()
+	var idle := {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	# A bot that is already on a job keeps it, so bots do not snatch jobs from each other.
 	for i in count:
 		if all_bots or (bots_enabled and not _is_player(i)):
 			var held = _bots[i].held_job()
-			if held != null and not claims.has(held) and (held is String or ship.leaks.has(held)):
+			if held != null and not claims.has(held) and (held is String or ship.leaks.has(held)
+					or barrels.has(held) or ship.sailors.has(held)):
 				claims[held] = i
 	for i in count:
 		var sailor = ship.sailors[i]
-		var controls := _controls(i, claims, delta)
+		var controls: Dictionary = idle
+		if sailor.is_aboard() or _is_player(i):
+			controls = _controls(i, claims, delta)
 		var is_bot := not _is_player(i)
-		# A sailor who was knocked over by the barrel cannot do anything for a moment.
-		sailor.knocked_left = maxf(sailor.knocked_left - delta, 0.0)
-		if sailor.knocked_left > 0.0:
-			controls = {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 		var pressed_now: bool = controls["action"] and not _was_action[i]
 		_was_action[i] = controls["action"]
+		if not sailor.is_aboard():
+			# In the water beside the ship: all this sailor can do is climb back.
+			holding.append(false)
+			_overboard_step(i, pressed_now, delta)
+			continue
+		# A sailor who was knocked over by a barrel cannot do anything for a moment.
+		sailor.knocked_left = maxf(sailor.knocked_left - delta, 0.0)
+		if sailor.knocked_left > 0.0:
+			controls = idle
+			pressed_now = false
 		var here: Vector2 = sailor.deck_position
 		var near_leak := false
 		for leak in ship.leaks:
@@ -237,10 +256,22 @@ func _crew_step(delta: float) -> void:
 				near_leak = true
 		var at_wheel: bool = here.distance_to(Tuning.WHEEL_SPOT) <= Tuning.WHEEL_REACH
 		var steering: bool = controls["action"] and not near_leak and at_wheel
+		# What else can be done right here, in order of importance: pull a
+		# shipmate out of the water, tie down a barrel whose rope is not tight.
+		var swimmer = null
+		for mate in ship.sailors:
+			if not mate.is_aboard() and here.distance_to(mate.deck_position) <= Tuning.RESCUE_REACH:
+				swimmer = mate
+		var tie_barrel = null
+		for barrel_here in barrels:
+			if barrel_here.in_reach(here) and barrel_here.rope < 1.0:
+				tie_barrel = barrel_here
 		sailor.bail_clock = minf(sailor.bail_clock + delta, Tuning.BAIL_SCOOP_SECONDS)
 		var doing := ""
+		var busy := false   # true when the action button is used for something other than bailing
 		if steering:
-			# Holding the wheel: the stick steers instead of walking.
+			# Holding the steering oar: the stick steers instead of walking.
+			busy = true
 			if not steered:
 				ship.steer_input = controls["steer"]
 				steered = true
@@ -250,25 +281,40 @@ func _crew_step(delta: float) -> void:
 				doing = Tuning.TEXT_STEERING_LEFT
 			elif controls["steer"] > 0.2:
 				doing = Tuning.TEXT_STEERING_RIGHT
-			# Holding the wheel is also holding on: no slipping.
+			# Holding the oar is also holding on: no slipping.
 			sailor.slide_velocity = Vector2.ZERO
 		else:
 			sailor.walk(controls["move"], delta)
 			_slide_step(sailor, floor_pull, delta)
-			if barrel.loose and barrel.touches(sailor.deck_position):
-				if controls["move"].length() > 0.1:
-					pushes.append(controls["move"].limit_length(1.0))
-				elif barrel.velocity.length() > Tuning.BARREL_KNOCK_SPEED and sailor.knocked_left <= 0.0:
-					# The rolling barrel bowls the sailor over and carries them along.
-					sailor.knocked_left = Tuning.KNOCKED_SECONDS
-					sailor.slide_velocity = barrel.velocity
-					sailor.flash_activity(Tuning.TEXT_KNOCKED)
-					stats[i]["tumbles"] += 1
+			for barrel_i in barrels.size():
+				var rolling = barrels[barrel_i]
+				if rolling.loose and rolling.touches(sailor.deck_position):
+					if controls["move"].length() > 0.1:
+						pushes[barrel_i].append(controls["move"].limit_length(1.0))
+					elif rolling.velocity.length() > Tuning.BARREL_KNOCK_SPEED and sailor.knocked_left <= 0.0:
+						# The rolling barrel bowls the sailor over and carries them along.
+						sailor.knocked_left = Tuning.KNOCKED_SECONDS
+						sailor.slide_velocity = rolling.velocity
+						sailor.flash_activity(Tuning.TEXT_KNOCKED)
+						stats[i]["tumbles"] += 1
+		if not sailor.is_aboard():
+			holding.append(false)
+			continue   # slid over the side just now
 		holding.append(controls["action"] and near_leak)
 		if controls["action"] and near_leak:
+			busy = true
 			var together := _patch_workers(here) > 0
 			doing = (Tuning.TEXT_PATCHING_TOGETHER if together else Tuning.TEXT_PATCHING) \
 				% roundi(_patch_progress(here, delta) * 100.0)
+		elif controls["action"] and not busy and swimmer != null:
+			# Pulling a shipmate back in.
+			busy = true
+			swimmer.overboard_left -= delta * (Tuning.RESCUE_SPEEDUP - 1.0)
+			doing = Tuning.TEXT_RESCUING % Tuning.SAILOR_NAMES[ship.sailors.find(swimmer)]
+		elif controls["action"] and not busy and tie_barrel != null:
+			busy = true
+			tie_barrel.tighten(delta)
+			doing = Tuning.TEXT_TYING % roundi(tie_barrel.rope * 100.0)
 		# Bailing: every press of the button is a scoop, so the faster you hit it
 		# the faster the water goes. Holding it down also works, but is the slowest.
 		# A bot scoops at its own steady pace.
@@ -276,8 +322,7 @@ func _crew_step(delta: float) -> void:
 			var pace: float = Tuning.BOT_BAIL_SCOOPS_PER_SECOND \
 				* (0.5 if _bots[i].personality == Bot.Personality.LAZY else 1.0)
 			pressed_now = sailor.bail_clock >= 1.0 / pace
-		if controls["action"] and not near_leak and not at_wheel \
-				and scoop_allowed(sailor.bail_clock, pressed_now):
+		if controls["action"] and not busy and scoop_allowed(sailor.bail_clock, pressed_now):
 			# One scoop with the bucket where the sailor stands.
 			sailor.bail_clock = 0.0
 			var scoop: float = ship.bail(sailor.deck_position)
@@ -301,6 +346,8 @@ func _crew_step(delta: float) -> void:
 				doing = Tuning.TEXT_HINT_PATCH
 			elif at_wheel:
 				doing = Tuning.TEXT_HINT_WHEEL
+			elif tie_barrel != null:
+				doing = Tuning.TEXT_HINT_TIE
 			elif near_jesus:
 				doing = Tuning.TEXT_HINT_WAKE
 		sailor.show_activity(doing)
@@ -311,19 +358,40 @@ func _crew_step(delta: float) -> void:
 			stats[worker]["patched"] += 1
 		if audio != null:
 			audio.patched_ding()
-	# With players in the game the bots leave the wheel alone, but they do call for it.
+	# With players in the game the bots leave the steering alone, but they do call for it.
 	_steer_call_clock += delta
 	if not all_bots and bots_enabled and not steered and ship.sea.amplitude > 0.0 \
 			and absf(rad_to_deg(ship.heading_error())) > Tuning.BOT_STEER_FROM_DEGREES \
 			and _steer_call_clock >= Tuning.BOT_CALL_STEER_SECONDS and state == State.PLAYING:
 		_steer_call_clock = 0.0
 		for i in count:
-			if not _is_player(i):
+			if not _is_player(i) and ship.sailors[i].is_aboard():
 				ship.sailors[i].shout(Tuning.TEXT_CALL_STEER)
 				break
-	barrel.step(delta, ship.global_transform.basis, pushes)
+	for barrel_i in barrels.size():
+		barrels[barrel_i].step(delta, ship.global_transform.basis, pushes[barrel_i])
 	if jesus.wake_step(waking, delta):
 		wake_jesus()
+
+
+## A sailor in the water beside the ship: floats along at the edge and
+## climbs back in. Alone that takes a while; hitting the button helps, and a
+## shipmate pulling from the edge helps a lot more.
+func _overboard_step(index: int, pressed_now: bool, delta: float) -> void:
+	var sailor = ship.sailors[index]
+	sailor.overboard_left -= delta
+	if pressed_now:
+		sailor.overboard_left -= Tuning.CLIMB_TAP_SECONDS
+	# Float beside the hull, head above the water.
+	var beside := Vector3(sailor.overboard_side * (HullShape.half_beam() + 0.45), 0.0, sailor.deck_position.y)
+	var world: Vector3 = ship.global_transform * beside
+	world.y = ship.sea.height_at(world.x, world.z) - Tuning.SAILOR_HEIGHT * 0.7
+	sailor.position = ship.global_transform.affine_inverse() * world
+	sailor.show_activity(Tuning.TEXT_CLIMBING % roundi(clampf(1.0 - sailor.overboard_left
+		/ Tuning.OVERBOARD_SECONDS, 0.0, 1.0) * 100.0))
+	if sailor.overboard_left <= 0.0:
+		sailor.overboard_left = 0.0
+		sailor.place(sailor.deck_position)
 
 
 ## Game rule: may a sailor scoop now? Holding the button gives one scoop per
@@ -350,8 +418,12 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 		after = Vector2.ZERO
 	var goal: Vector2 = sailor.deck_position + after * delta
 	sailor.place(goal)
-	# Stopped by the hull side or end.
+	# Stopped by the hull side or end. Hitting the side too fast means going over it.
 	if not is_equal_approx(sailor.deck_position.x, goal.x):
+		if absf(after.x) > Tuning.OVERBOARD_SPEED and state == State.PLAYING:
+			sailor.go_overboard(signf(after.x))
+			stats[ship.sailors.find(sailor)]["tumbles"] += 1
+			return
 		after.x = 0.0
 	if not is_equal_approx(sailor.deck_position.y, goal.y):
 		after.y = 0.0
@@ -363,10 +435,19 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 ## player: they are the ones who step aside.
 func _keep_sailors_apart() -> void:
 	var count: int = ship.sailors.size()
+	# The mast is solid: nobody walks through it.
+	var clear: float = Tuning.MAST_RADIUS + Tuning.SAILOR_BODY_RADIUS
+	for sailor in ship.sailors:
+		var from_mast: Vector2 = sailor.deck_position - Tuning.MAST_SPOT
+		if sailor.is_aboard() and from_mast.length() < clear:
+			var away := from_mast.normalized() if from_mast.length() > 0.001 else Vector2.RIGHT
+			sailor.place(Tuning.MAST_SPOT + away * clear)
 	for i in count:
 		for j in range(i + 1, count):
 			var a = ship.sailors[i]
 			var b = ship.sailors[j]
+			if not a.is_aboard() or not b.is_aboard():
+				continue
 			var apart: Vector2 = b.deck_position - a.deck_position
 			var overlap: float = 2.0 * Tuning.SAILOR_BODY_RADIUS - apart.length()
 			if overlap > 0.0:
@@ -439,8 +520,10 @@ func _patch_progress(spot: Vector2, delta: float) -> float:
 ## What sailor i wants to do this step: from a player's controller or keyboard, or from a bot.
 func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
 	if all_bots or (bots_enabled and not _is_player(index)):
-		return _bots[index].decide(index, ship, barrel, jesus, claims, delta, all_bots)
+		return _bots[index].decide(index, ship, barrels, jesus, claims, delta, all_bots)
 	if not _is_player(index):
+		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
+	if idle_seats.has(index):
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	var stick := _input_direction(index)
 	# The stick works as seen on screen; turn it into the ship's own directions.
@@ -457,6 +540,8 @@ func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
 
 ## A seat has a player when its gamepad is plugged in, or when the keyboard controls it.
 func _is_player(index: int) -> bool:
+	if idle_seats.size() > 0:
+		return idle_seats.has(index)
 	return not all_bots and (index == keyboard_sailor or Input.get_connected_joypads().has(index))
 
 
@@ -516,8 +601,10 @@ func start_big_waves() -> void:
 
 ## The barrel breaks loose and rolls off in a random direction.
 func loosen_barrel() -> void:
-	_barrel_clock = 0.0
-	barrel.break_loose(Vector2.RIGHT.rotated(_random.randf_range(0.0, TAU)))
+	for one in barrels:
+		if not one.loose:
+			one.break_loose(Vector2.RIGHT.rotated(_random.randf_range(0.0, TAU)))
+			return
 
 
 ## Jesus wakes: the storm goes quiet. Never a punishment, always the hopeful ending.
@@ -640,9 +727,17 @@ func _weather_step(delta: float) -> void:
 			if audio != null:
 				audio.thunder()
 	_sea_view.show_sea(ship.sea, _storm_look)
-	# The wheel turns with the stick, and a yellow ring lights up while a sailor holds it.
+	_environment.fog_density = lerpf(Tuning.FOG_FAIR, Tuning.FOG_STORM, _storm_look)
+	# The camera sits low astern on the start screen and after the calm, and
+	# glides up to the high view for the storm.
+	var low_view := state == State.READY or ended_by == "calm"
+	_camera_high = move_toward(_camera_high, 0.0 if low_view else 1.0, delta / Tuning.CAMERA_GLIDE_SECONDS)
+	var ease_in := smoothstep(0.0, 1.0, _camera_high)
+	_camera.look_at_from_position(Tuning.CAMERA_START_POSITION.lerp(Tuning.CAMERA_POSITION, ease_in),
+		Tuning.CAMERA_START_LOOK_AT.lerp(Tuning.CAMERA_LOOK_AT, ease_in))
+	# The steering oar swings with the stick, and its grip lights up while a sailor holds it.
 	_wheel_glow.visible = _wheel_held
-	_wheel.rotation.z = -deg_to_rad(ship.steer_input * Tuning.WHEEL_TURN_DEGREES)
+	_wheel.rotation.y = deg_to_rad(ship.steer_input * Tuning.WHEEL_TURN_DEGREES)
 
 
 func _build_world() -> void:
@@ -671,16 +766,25 @@ func _build_world() -> void:
 	_sun = DirectionalLight3D.new()
 	_sun.rotation_degrees = Tuning.SUN_ROTATION_DEGREES
 	_sun.shadow_enabled = true
+	_sun.light_color = Tuning.SUN_COLOR
 	_sun.directional_shadow_max_distance = 40.0
 	add_child(_sun)
 
-	var camera := Camera3D.new()
-	camera.fov = Tuning.CAMERA_FOV
-	add_child(camera)
-	camera.look_at_from_position(Tuning.CAMERA_POSITION, Tuning.CAMERA_LOOK_AT)
+	_camera = Camera3D.new()
+	_camera.fov = Tuning.CAMERA_FOV
+	add_child(_camera)
+	_camera.look_at_from_position(Tuning.CAMERA_POSITION, Tuning.CAMERA_LOOK_AT)
 
 	_sea_view = SeaView.new()
 	add_child(_sea_view)
+
+	# The hills around the lake, far off on every side.
+	var hills := 14
+	for i in hills:
+		var angle := TAU * i / hills
+		var far: float = Tuning.HILL_DISTANCE * (1.0 + 0.12 * sin(i * 2.7))
+		Models.hill(self, Vector3(cos(angle) * far, -1.0, sin(angle) * far), 22.0 + 8.0 * sin(i * 1.9),
+			7.0 + 4.0 * cos(i * 3.1), Tuning.HILL_COLORS[i % Tuning.HILL_COLORS.size()])
 
 	# Rain: thin streaks falling over the ship.
 	_rain = CPUParticles3D.new()
@@ -706,19 +810,13 @@ func _build_world() -> void:
 	add_child(_rain)
 
 
-## Looks only: the wheel on its post, with a yellow ring that shows when it is held.
+## Looks only: the steering oar on the starboard quarter. Its grip lights up
+## while a sailor holds it, and the oar swings as they steer.
 func _build_wheel() -> void:
 	var spot: Vector2 = Tuning.WHEEL_SPOT
-	var made := Models.wheel()
+	var made := Models.steering_oar()
 	var root: Node3D = made[0]
-	root.position = Vector3(spot.x, ship.sailors[0].position.y, spot.y)
+	root.position = Vector3(HullShape.half_beam(), HullShape.top_y_at(spot.y + 0.35), spot.y + 0.35)
 	ship.add_child(root)
 	_wheel = made[1]
-	_wheel_glow = Models.ring(root, 0.33, 0.39, Tuning.WHEEL_HELD_COLOR, _wheel.position, Vector3(90.0, 0.0, 0.0))
-	var glow := StandardMaterial3D.new()
-	glow.albedo_color = Tuning.WHEEL_HELD_COLOR
-	glow.emission_enabled = true
-	glow.emission = Tuning.WHEEL_HELD_COLOR
-	glow.emission_energy_multiplier = 2.0
-	_wheel_glow.material_override = glow
-	_wheel_glow.visible = false
+	_wheel_glow = made[2]

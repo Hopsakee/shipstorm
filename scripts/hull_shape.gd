@@ -14,8 +14,17 @@ static func keel_y() -> float:
 	return -Tuning.HULL_COM_HEIGHT
 
 
+## Height (y) of the hull's top edge in the middle of the ship, where it is lowest.
 static func top_y() -> float:
 	return Tuning.HULL_DEPTH - Tuning.HULL_COM_HEIGHT
+
+
+## Height (y) of the hull's top edge at a place along the ship (z). The edge
+## sweeps up towards bow and stern (the sheer), as on real boats: lowest in
+## the middle, highest at the ends.
+static func top_y_at(z: float) -> float:
+	var along := z / (Tuning.HULL_LENGTH * 0.5)
+	return top_y() + Tuning.HULL_SHEER * along * along
 
 
 static func half_beam() -> float:
@@ -53,13 +62,13 @@ static func inner_bottom_slope(x: float) -> float:
 ## Is this point part of the hull as the outside water sees it?
 static func is_in_hull(point: Vector3) -> bool:
 	return absf(point.x) <= half_beam() and absf(point.z) <= Tuning.HULL_LENGTH * 0.5 \
-		and point.y <= top_y() and point.y >= outer_bottom_y(point.x)
+		and point.y <= top_y_at(point.z) and point.y >= outer_bottom_y(point.x)
 
 
 ## Is this point in the open space inside the hull, where water can collect?
 static func is_in_inner_space(point: Vector3) -> bool:
 	return absf(point.x) <= inner_half_beam() and absf(point.z) <= inner_half_length() \
-		and point.y <= top_y() and point.y >= inner_bottom_y(point.x)
+		and point.y <= top_y_at(point.z) and point.y >= inner_bottom_y(point.x)
 
 
 ## Area of the hull cross-section below a given draft (depth of the keel under

@@ -10,27 +10,28 @@ const Tuning = preload("res://scripts/tuning.gd")
 enum Personality { DILIGENT, LAZY, WAKER }
 
 var personality := Personality.DILIGENT
-var job := ""            # what it is doing now: "", "leak", "barrel", "wheel", "bail", "wake"
-var _job_key = null      # which leak, when the job is a leak
-
-
-## What this bot was busy with last step, so the others leave it alone:
-## the leak it was patching, or "wheel" or "barrel". Null when it holds nothing.
-func held_job():
-	if job == "leak":
-		return _job_key
-	if job == "wheel" or job == "barrel":
-		return job
-	return null
+var job := ""            # what it is doing now: "", "rescue", "leak", "barrel", "tie", "wheel", "bail", "wake"
+var _job_key = null      # which leak, barrel or shipmate the job is about
 var _waited := 0.0
 
 
+## What this bot was busy with last step, so the others leave it alone:
+## the leak, barrel or shipmate it was working on, or "wheel". Null when it holds nothing.
+func held_job():
+	if job == "wheel":
+		return job
+	if job == "leak" or job == "barrel" or job == "tie" or job == "rescue":
+		return _job_key
+	return null
+
+
 ## Decides what this sailor does this step. `claims` lists jobs already
-## taken by other bots this step; the bot adds its own. Returns:
+## taken by other bots; the bot adds its own. `may_steer` is false when a
+## real player is in the game: the steering is the players' job. Returns:
 ## move = direction to walk in the ship's own directions (length 0..1),
 ## action = hold the action button, wake = hold the wake button,
-## steer = how far to push the wheel (-1..1).
-func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float,
+## steer = how far to push the steering oar (-1..1).
+func decide(index: int, ship, barrels: Array, jesus, claims: Dictionary, delta: float,
 		may_steer := true) -> Dictionary:
 	var me = ship.sailors[index]
 	var here: Vector2 = me.deck_position
@@ -44,33 +45,52 @@ func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float,
 		result["wake"] = here.distance_to(jesus.deck_position) <= Tuning.JESUS_REACH
 		return result
 
-	# Score every job that is open; the highest score wins.
+	# Score every job that is open; the highest score wins. A job the bot is
+	# already on gets a bonus, so it does not keep changing its mind.
 	var best_score := 0.0
 	var best_job := ""
 	var best_key = null
-	for leak in ship.leaks:
-		if claims.has(leak) and claims[leak] != index:
+	for mate in ship.sailors:
+		if mate == me or mate.is_aboard() or claims.get(mate, index) != index:
 			continue
-		var score: float = 100.0 + ship.leak_flow(leak) * 1000.0 - here.distance_to(leak.deck_position) * 3.0
-		if job == "leak" and _job_key == leak:
-			score += 30.0
+		var score: float = 160.0 - here.distance_to(mate.deck_position) + _bonus("rescue", mate)
+		if score > best_score:
+			best_score = score
+			best_job = "rescue"
+			best_key = mate
+	for leak in ship.leaks:
+		if claims.get(leak, index) != index:
+			continue
+		var score: float = 100.0 + ship.leak_flow(leak) * 1000.0 \
+			- here.distance_to(leak.deck_position) * 3.0 + _bonus("leak", leak)
 		if score > best_score:
 			best_score = score
 			best_job = "leak"
 			best_key = leak
 	var off_course := absf(rad_to_deg(ship.heading_error()))
 	var keep_wheel := job == "wheel" and off_course > Tuning.BOT_STEER_UNTIL_DEGREES
-	# With a real player in the game the wheel is the players' job: bots keep off it.
-	if may_steer and claims.get("wheel", index) == index and (off_course > Tuning.BOT_STEER_FROM_DEGREES or keep_wheel):
+	if may_steer and claims.get("wheel", index) == index \
+			and (off_course > Tuning.BOT_STEER_FROM_DEGREES or keep_wheel):
 		var score := 90.0 + off_course + (30.0 if job == "wheel" else 0.0)
 		if score > best_score:
 			best_score = score
 			best_job = "wheel"
-	if barrel != null and barrel.loose and claims.get("barrel", index) == index:
-		var score := 80.0 + (30.0 if job == "barrel" else 0.0)
+			best_key = null
+	for barrel in barrels:
+		if claims.get(barrel, index) != index:
+			continue
+		var score := 0.0
+		var what := ""
+		if barrel.loose:
+			score = 80.0 + _bonus("barrel", barrel)
+			what = "barrel"
+		elif barrel.rope < Tuning.BOT_TIE_BELOW or (job == "tie" and _job_key == barrel and barrel.rope < 1.0):
+			score = 60.0 + (1.0 - barrel.rope) * 20.0 + _bonus("tie", barrel)
+			what = "tie"
 		if score > best_score:
 			best_score = score
-			best_job = "barrel"
+			best_job = what
+			best_key = barrel
 	var deepest: Vector2 = ship.deepest_water_spot()
 	var depth: float = ship.water_depth_at(deepest)
 	if depth > Tuning.BOT_BAIL_FROM_DEPTH:
@@ -78,21 +98,25 @@ func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float,
 		if score > best_score:
 			best_score = score
 			best_job = "bail"
+			best_key = null
 
 	# A lazy bot dawdles before it starts on something new.
 	if best_job != job or best_key != _job_key:
 		_waited = 0.0
 	job = best_job
 	_job_key = best_key
-	if job == "leak":
-		claims[best_key] = index
-	elif job == "wheel" or job == "barrel":
-		claims[job] = index
+	if held_job() != null:
+		claims[held_job()] = index
 	_waited += delta
 	if personality == Personality.LAZY and _waited < Tuning.BOT_LAZY_REACTION_SECONDS:
 		return result
 
-	if job == "leak":
+	if job == "rescue":
+		# Go to the edge where the shipmate is in the water and pull.
+		var edge: Vector2 = best_key.deck_position
+		result["move"] = _towards(here, edge, Tuning.RESCUE_REACH * 0.5) * speed
+		result["action"] = here.distance_to(edge) <= Tuning.RESCUE_REACH
+	elif job == "leak":
 		result["move"] = _towards(here, best_key.deck_position, Tuning.LEAK_PATCH_REACH * 0.6) * speed
 		result["action"] = here.distance_to(best_key.deck_position) <= Tuning.LEAK_PATCH_REACH
 	elif job == "wheel":
@@ -104,13 +128,16 @@ func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float,
 			+ Tuning.BOT_STEER_EASING * ship.angular_velocity.y, -1.0, 1.0)
 	elif job == "barrel":
 		# Get behind the barrel (on the far side from its home), then walk it home.
-		var to_home: Vector2 = Tuning.BARREL_HOME - barrel.deck_position
-		var behind: Vector2 = barrel.deck_position - to_home.normalized() \
+		var to_home: Vector2 = best_key.home - best_key.deck_position
+		var behind: Vector2 = best_key.deck_position - to_home.normalized() \
 			* (Tuning.BARREL_RADIUS + Tuning.SAILOR_BODY_RADIUS)
-		if here.distance_to(behind) > 0.3 and (here - barrel.deck_position).dot(to_home) > -0.1:
+		if here.distance_to(behind) > 0.3 and (here - best_key.deck_position).dot(to_home) > -0.1:
 			result["move"] = _towards(here, behind, 0.1) * speed
 		else:
 			result["move"] = to_home.normalized() * speed
+	elif job == "tie":
+		result["move"] = _towards(here, best_key.deck_position, Tuning.BARREL_TIE_REACH * 0.8) * speed
+		result["action"] = best_key.in_reach(here)
 	elif job == "bail":
 		var here_depth: float = ship.water_depth_at(here)
 		if here_depth >= depth * 0.7 and here_depth > Tuning.BOT_BAIL_FROM_DEPTH:
@@ -119,6 +146,11 @@ func decide(index: int, ship, barrel, jesus, claims: Dictionary, delta: float,
 			result["move"] = _towards(here, deepest, 0.2) * speed
 			result["action"] = here_depth > Tuning.BOT_BAIL_FROM_DEPTH
 	return result
+
+
+## Extra score for the job the bot is already doing.
+func _bonus(what: String, key) -> float:
+	return 30.0 if job == what and _job_key == key else 0.0
 
 
 ## Direction from one spot to another; zero once within `close_enough` metres.

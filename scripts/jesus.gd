@@ -23,7 +23,7 @@ func setup() -> void:
 	position = Vector3(deck_position.x, HullShape.inner_bottom_y(deck_position.x), deck_position.y)
 	# Asleep on the cushion (Mark 4:38).
 	Models.block(self, Vector3(0.5, 0.14, 0.5), Tuning.CUSHION_COLOR, Vector3(0.62, 0.07, 0.0))
-	_body = Models.person(Tuning.JESUS_COLOR, false, true)
+	_body = Models.teacher()
 	add_child(_body)
 	_zzz = Label3D.new()
 	_zzz.text = "Zzz"

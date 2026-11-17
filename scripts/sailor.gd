@@ -18,6 +18,10 @@ var bail_clock := 0.0
 var slide_velocity := Vector2.ZERO
 ## Seconds left in which a knocked-over sailor cannot do anything.
 var knocked_left := 0.0
+## Seconds of climbing still needed to get back aboard (0 = aboard).
+var overboard_left := 0.0
+## Which side the sailor went over: +1 = starboard, -1 = port.
+var overboard_side := 1.0
 var _scoops: Array = []   # the scoops of the last second: [seconds ago, cubic metres]
 var _marker: MeshInstance3D
 var _model: Node3D
@@ -120,6 +124,20 @@ func set_keyboard_marker(shown: bool) -> void:
 	_marker.visible = shown
 
 
+## Is the sailor in the ship (true) or in the water beside it (false)?
+func is_aboard() -> bool:
+	return overboard_left <= 0.0
+
+
+## The sailor goes over the side into the water.
+func go_overboard(side: float) -> void:
+	overboard_side = side
+	overboard_left = Tuning.OVERBOARD_SECONDS
+	slide_velocity = Vector2.ZERO
+	knocked_left = 0.0
+	shout(Tuning.TEXT_OVERBOARD)
+
+
 ## Shows a shout above the sailor's head for a short while.
 func shout(text: String) -> void:
 	_shout.text = text
@@ -195,7 +213,7 @@ func _animate(delta: float) -> void:
 	_step_clock += delta * 11.0 * _walking
 	_dip = maxf(_dip - delta * 5.0, 0.0)
 	_model.rotation.y = lerp_angle(_model.rotation.y, _facing, minf(delta * 12.0, 1.0))
-	var lying := knocked_left > 0.0
+	var lying := knocked_left > 0.0 and is_aboard()
 	var sliding := slide_velocity.length() > 0.3
 	var lean := -1.45 if lying else (-0.5 if sliding else 0.0)
 	_model.rotation.x = lerp_angle(_model.rotation.x, lean - _dip * 0.5, minf(delta * 14.0, 1.0))

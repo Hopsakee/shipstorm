@@ -4,7 +4,8 @@ extends SceneTree
 ## ./run_playtests.sh. Settings come from environment variables:
 ##   SEED  = a number; the same number gives the same game
 ##   CREW  = four letters separated by commas: d = diligent, l = lazy,
-##           w = wants to wake Jesus early
+##           w = wants to wake Jesus early, i = a player who does nothing
+##           (with a player aboard the bots leave the steering alone)
 ##   LIMIT = stop after this many seconds of game time
 
 const Main = preload("res://scenes/main.tscn")
@@ -17,13 +18,18 @@ func _initialize() -> void:
 
 func _play() -> void:
 	var game = Main.instantiate()
-	game.all_bots = true
+	game.all_bots = not OS.get_environment("CREW").contains("i")
+	game.skip_intro = true
 	game.sound_enabled = false
 	game.random_seed = int(OS.get_environment("SEED"))
 	var crew := OS.get_environment("CREW").split(",")
 	var kinds := {"d": Bot.Personality.DILIGENT, "l": Bot.Personality.LAZY, "w": Bot.Personality.WAKER}
 	for i in 4:
-		game.personalities[i] = kinds[crew[i]]
+		if crew[i] == "i":
+			# A player who does nothing at all. With a player aboard, the bots do not steer.
+			game.idle_seats.append(i)
+		else:
+			game.personalities[i] = kinds[crew[i]]
 	root.add_child(game)
 	var limit := float(OS.get_environment("LIMIT"))
 	var warning_from := -1.0

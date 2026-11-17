@@ -73,7 +73,8 @@ func _init() -> void:
 	center_of_mass = Vector3.ZERO
 	inertia = Laws.box_inertia(Tuning.HULL_MASS, hull_size())
 	var low := Vector3(-HullShape.half_beam(), HullShape.keel_y(), -Tuning.HULL_LENGTH * 0.5)
-	var high := Vector3(HullShape.half_beam(), HullShape.top_y(), Tuning.HULL_LENGTH * 0.5)
+	var high := Vector3(HullShape.half_beam(), HullShape.top_y_at(Tuning.HULL_LENGTH * 0.5),
+		Tuning.HULL_LENGTH * 0.5)
 	var hull := Laws.make_shaped_cells(low, high, Tuning.HULL_CELL, Tuning.HULL_CELL_SAMPLES,
 		HullShape.is_in_hull)
 	_cells = hull["centers"]
@@ -134,7 +135,11 @@ func cargo_mass() -> float:
 
 ## Mass of hull, crew, cargo and the water inside.
 func total_mass() -> float:
-	return dry_mass() + cargo_mass() + water_mass()
+	var overboard := 0
+	for sailor in sailors:
+		if not sailor.is_aboard():
+			overboard += 1
+	return dry_mass() - overboard * Tuning.SAILOR_MASS + cargo_mass() + water_mass()
 
 
 ## Puts something heavy in the ship. From then on the ship feels its weight.
@@ -325,18 +330,17 @@ func rim_flow() -> float:
 func _build_rim_points() -> void:
 	var half_beam := HullShape.inner_half_beam()
 	var half_length := HullShape.inner_half_length()
-	var top := HullShape.top_y()
 	var along := maxi(1, roundi(2.0 * half_length / Tuning.RIM_SAMPLE_SPACING))
 	var across := maxi(1, roundi(2.0 * half_beam / Tuning.RIM_SAMPLE_SPACING))
 	for i in along:
 		var z := lerpf(-half_length, half_length, (i + 0.5) / along)
 		for side in [-1.0, 1.0]:
-			_rim_points.append(Vector3(side * half_beam, top, z))
+			_rim_points.append(Vector3(side * half_beam, HullShape.top_y_at(z), z))
 			_rim_lengths.append(2.0 * half_length / along)
 	for i in across:
 		var x := lerpf(-half_beam, half_beam, (i + 0.5) / across)
 		for end in [-1.0, 1.0]:
-			_rim_points.append(Vector3(x, top, end * half_length))
+			_rim_points.append(Vector3(x, HullShape.top_y_at(half_length), end * half_length))
 			_rim_lengths.append(2.0 * half_beam / across)
 
 
@@ -363,6 +367,8 @@ func _physics_process(delta: float) -> void:
 	var turning_resistance := Laws.box_inertia(Tuning.HULL_MASS, hull_size())
 	# Weight of each sailor, acting where the sailor stands.
 	for sailor in sailors:
+		if not sailor.is_aboard():
+			continue   # a sailor in the water does not weigh on the ship
 		var spot: Vector3 = sailor.center_of_mass_local()
 		var sailor_weight := Laws.weight_force(Tuning.SAILOR_MASS, Tuning.GRAVITY)
 		force += sailor_weight
@@ -506,10 +512,8 @@ func draft() -> float:
 ## Height of the lowest point of the hull's top edge above the outside water, in metres.
 func freeboard() -> float:
 	var lowest := INF
-	for side in [-1.0, 1.0]:
-		for end in [-1.0, 1.0]:
-			lowest = minf(lowest, (global_transform * Vector3(side * HullShape.half_beam(),
-				HullShape.top_y(), end * Tuning.HULL_LENGTH * 0.5)).y)
+	for point in _rim_points:
+		lowest = minf(lowest, (global_transform * point).y)
 	return lowest - Tuning.WATER_LEVEL
 
 
@@ -519,49 +523,84 @@ func _build_hull_model() -> void:
 	var half_length: float = Tuning.HULL_LENGTH * 0.5
 	var half_beam := HullShape.half_beam()
 	var top := HullShape.top_y()
-	# The skin, drawn as planks in two alternating shades, plus a flat plate at each end.
+	var end_top := HullShape.top_y_at(half_length)
+	var slices := 14
+	# The skin, drawn as planks in two alternating shades.
 	var planks := [SurfaceTool.new(), SurfaceTool.new()]
-	for tool in planks:
+	var dark := SurfaceTool.new()
+	for tool in planks + [dark]:
 		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in section.size() - 1:
 		var a := section[i]
 		var b := section[i + 1]
-		var tool: SurfaceTool = planks[i % 2]
-		_add_quad(tool, Vector3(a.x, a.y, -half_length), Vector3(b.x, b.y, -half_length),
+		_add_quad(planks[i % 2], Vector3(a.x, a.y, -half_length), Vector3(b.x, b.y, -half_length),
 			Vector3(b.x, b.y, half_length), Vector3(a.x, a.y, half_length))
-		for end in [-half_length, half_length]:
-			_add_quad(planks[0], Vector3(a.x, a.y, end), Vector3(b.x, b.y, end),
-				Vector3(b.x, top, end), Vector3(a.x, top, end))
+		for end in [-1.0, 1.0]:
+			# Looks only: beyond each flat end of the hull the planks run together into a
+			# pointed prow, as on boats of the time. These points push no water aside in the physics.
+			var tip_z: float = end * (half_length + Tuning.PROW_LENGTH)
+			var tip_a := Vector3(0.0, lerpf(a.y, end_top + 0.15, 0.55), tip_z)
+			var tip_b := Vector3(0.0, lerpf(b.y, end_top + 0.15, 0.55), tip_z)
+			_add_quad(planks[i % 2], Vector3(a.x, a.y, end * half_length), Vector3(b.x, b.y, end * half_length), tip_b, tip_a)
+	# The top strake: the sides rise towards bow and stern (the sheer).
+	for j in slices:
+		var z0 := lerpf(-half_length, half_length, float(j) / slices)
+		var z1 := lerpf(-half_length, half_length, float(j + 1) / slices)
+		for side in [-1.0, 1.0]:
+			var x: float = side * half_beam
+			_add_quad(planks[1], Vector3(x, top, z0), Vector3(x, top, z1),
+				Vector3(x, HullShape.top_y_at(z1), z1), Vector3(x, HullShape.top_y_at(z0), z0))
+			# A dark rail along the edge.
+			_add_quad(dark, Vector3(x - 0.07, HullShape.top_y_at(z0) + 0.02, z0), Vector3(x + 0.07, HullShape.top_y_at(z0) + 0.02, z0),
+				Vector3(x + 0.07, HullShape.top_y_at(z1) + 0.02, z1), Vector3(x - 0.07, HullShape.top_y_at(z1) + 0.02, z1))
+	for end in [-1.0, 1.0]:
+		var z: float = end * half_length
+		var tip := Vector3(0.0, end_top + 0.15, end * (half_length + Tuning.PROW_LENGTH))
+		# The raised sides at the ends, a small deck over each prow, and a tall post at the tip.
+		_add_quad(planks[1], Vector3(-half_beam, top, z), Vector3(half_beam, top, z),
+			Vector3(half_beam, end_top, z), Vector3(-half_beam, end_top, z))
+		for side in [-1.0, 1.0]:
+			_add_quad(planks[1], Vector3(side * half_beam, top, z), Vector3(side * half_beam, end_top, z),
+				tip, Vector3(0.0, lerpf(top, end_top + 0.15, 0.55), tip.z))
+		_add_quad(dark, Vector3(-half_beam, end_top, z), Vector3(half_beam, end_top, z), tip, tip)
+		Models.rod(self, tip + Vector3(0.0, -0.9, 0.0), tip + Vector3(0.0, Tuning.STEM_POST_HEIGHT, end * 0.25),
+			0.07, Tuning.WOOD_DARK_COLOR)
 	var shades := [Tuning.WOOD_COLOR, Tuning.WOOD_LIGHT_COLOR]
 	for i in 2:
 		planks[i].generate_normals()
 		_add_mesh(planks[i].commit(), shades[i])
 	# Ribs across the inside of the hull bottom (the ones that keep the water from running along the ship).
 	var inner := HullShape.inner_section_points()
-	var ribs := SurfaceTool.new()
-	ribs.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var z := -HullShape.inner_half_length() + Tuning.RIB_SPACING * 0.5
-	while z < HullShape.inner_half_length():
+	var rib_z := -HullShape.inner_half_length() + Tuning.RIB_SPACING * 0.5
+	while rib_z < HullShape.inner_half_length():
 		for i in inner.size() - 1:
 			var a := inner[i] + Vector2(0.0, 0.015)
 			var b := inner[i + 1] + Vector2(0.0, 0.015)
-			_add_quad(ribs, Vector3(a.x, a.y, z - 0.04), Vector3(b.x, b.y, z - 0.04),
-				Vector3(b.x, b.y, z + 0.04), Vector3(a.x, a.y, z + 0.04))
-		z += Tuning.RIB_SPACING
-	ribs.generate_normals()
-	_add_mesh(ribs.commit(), Tuning.WOOD_DARK_COLOR)
-	# A dark rail along the top edge, and a post at bow and stern.
-	for side in [-1.0, 1.0]:
-		Models.block(self, Vector3(0.1, 0.08, Tuning.HULL_LENGTH + 0.1), Tuning.WOOD_DARK_COLOR,
-			Vector3(side * half_beam, top, 0.0))
-		Models.block(self, Vector3(Tuning.HULL_BEAM + 0.1, 0.08, 0.1), Tuning.WOOD_DARK_COLOR,
-			Vector3(0.0, top, side * half_length))
-		Models.block(self, Vector3(0.14, Tuning.HULL_DEPTH + 0.4, 0.14), Tuning.WOOD_DARK_COLOR,
-			Vector3(0.0, top - Tuning.HULL_DEPTH * 0.5 + 0.2, side * (half_length + 0.05)))
-	# The mast with its lantern. It weighs nothing in the physics; it is there to be looked at.
-	var mast := Models.mast(Tuning.MAST_HEIGHT)
-	mast.position = Vector3(Tuning.MAST_SPOT.x, HullShape.inner_bottom_y(Tuning.MAST_SPOT.x), Tuning.MAST_SPOT.y)
+			_add_quad(dark, Vector3(a.x, a.y, rib_z - 0.04), Vector3(b.x, b.y, rib_z - 0.04),
+				Vector3(b.x, b.y, rib_z + 0.04), Vector3(a.x, a.y, rib_z + 0.04))
+		rib_z += Tuning.RIB_SPACING
+	dark.generate_normals()
+	_add_mesh(dark.commit(), Tuning.WOOD_DARK_COLOR)
+	# The mast with its furled sail, ropes to bow, stern and both sides, and an oil lamp.
+	# It weighs nothing in the physics, but it is solid: nobody walks through it.
+	var foot := Vector3(Tuning.MAST_SPOT.x, HullShape.inner_bottom_y(Tuning.MAST_SPOT.x), Tuning.MAST_SPOT.y)
+	var stays := []
+	for end in [-1.0, 1.0]:
+		stays.append(Vector3(0.0, end_top + 0.15, end * (half_length + Tuning.PROW_LENGTH)) - foot)
+		stays.append(Vector3(end * half_beam, HullShape.top_y_at(foot.z + 0.6), foot.z + 0.6) - foot)
+	var mast := Models.mast(Tuning.MAST_HEIGHT, stays)
+	mast.position = foot
 	add_child(mast)
+	# Fishing gear stowed along the sides, out of the way of the sailors' feet.
+	var gear_x := half_beam - 0.2
+	var gear := [[Models.net_heap(), Vector3(-gear_x, 0.0, 1.2)], [Models.fish_basket(), Vector3(gear_x, 0.0, -0.2)],
+		[Models.rope_coil(), Vector3(-gear_x, 0.0, -1.3)], [Models.fish_basket(), Vector3(-gear_x, 0.0, 0.2)]]
+	for item in gear:
+		item[0].position = item[1] + Vector3(0.0, HullShape.inner_bottom_y(item[1].x), 0.0)
+		add_child(item[0])
+	for side_z in [[1.0, 0.4], [1.0, 0.55]]:
+		var y: float = HullShape.inner_bottom_y(gear_x + 0.08) + 0.06 + (side_z[1] - 0.4)
+		Models.rod(self, Vector3(gear_x + 0.05, y, 0.9), Vector3(gear_x + 0.05, y, 3.0), 0.035, Tuning.WOOD_LIGHT_COLOR)
 
 
 func _add_mesh(mesh: Mesh, color: Color) -> void:
