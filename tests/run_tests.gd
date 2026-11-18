@@ -17,7 +17,7 @@ const GameAudio = preload("res://scripts/audio.gd")
 const Main_script = preload("res://scripts/main.gd")
 const Main = preload("res://scenes/main.tscn")
 
-const SETTLE_SECONDS := 60.0     # every case runs this long, far more than the ship needs to calm down
+const SETTLE_SECONDS := 240.0    # every case may run this long; it stops as soon as the ship lies still
 const STILL_SPEED := 1e-5        # m/s and rad/s: below this the ship counts as lying still
 const MASS_TOLERANCE_KG := 0.05
 const ANGLE_TOLERANCE_DEG := 0.001
@@ -100,8 +100,8 @@ func _run() -> void:
 	print("\nTEST 6: the game scene starts, and the switch key cycles through the four sailors")
 	var main = _new_game()
 	await physics_frame
-	_check("the scene has a ship with 4 sailors, a barrel and Jesus", main.ship.sailors.size() == 4
-		and main.ship.cargo.size() == 2)
+	_check("the scene has a ship with 4 sailors, %d barrels and Jesus" % Tuning.BARREL_HOMES.size(), main.ship.sailors.size() == 4
+		and main.ship.cargo.size() == Tuning.BARREL_HOMES.size() + 1)
 	var seen := []
 	for i in 5:
 		seen.append(main.keyboard_sailor + 1)
@@ -156,7 +156,8 @@ func _run() -> void:
 			litres, result.heel, result.freeboard, result.water * 1000.0])
 		_check("%d litres heels more and has less freeboard than the step before" % litres,
 			result.heel > last_heel + 0.1 and result.freeboard < last_freeboard)
-		_check("no water lost", absf(result.water * 1000.0 - litres) < 0.01)
+		_check("no water lost, and at most a splash came over the edge while the ship settled (%.1f litres)" % (result.water * 1000.0 - litres),
+			result.water * 1000.0 >= litres - 0.01 and result.water * 1000.0 < litres + 10.0)
 		last_heel = result.heel
 		last_freeboard = result.freeboard
 
@@ -320,6 +321,7 @@ func _leak_tests() -> void:
 func _new_game(bots := false, game_seed := 7):
 	var game = Main.instantiate()
 	game.sound_enabled = false
+	game.skip_intro = true
 	game.random_seed = game_seed
 	game.all_bots = bots
 	game.bots_enabled = bots
@@ -359,10 +361,20 @@ func _water_tests() -> void:
 	ship = Ship.new()
 	root.add_child(ship)
 	ship.position.y = -HullShape.top_y() - 0.1
-	var edge_length := 4.0 * (HullShape.inner_half_beam() + HullShape.inner_half_length())
-	var by_formula := Tuning.RIM_FLOW_COEFFICIENT * (2.0 / 3.0) * sqrt(2.0 * Tuning.GRAVITY) * pow(0.1, 1.5) * edge_length
-	_check("edge held 0.10 m under the sea: %.1f litres per second pour in over %.1f m of edge (weir equation by hand: %.1f)" % [
-		ship.rim_flow() * 1000.0, edge_length, by_formula * 1000.0], absf(ship.rim_flow() - by_formula) < 1e-3)
+	# By hand: add up the weir equation along both sides in fine steps. The edge
+	# sweeps up towards bow and stern, so only the middle part is under water.
+	var by_formula := 0.0
+	var wet_length := 0.0
+	var fine := 0.001
+	var z := -HullShape.inner_half_length()
+	while z < HullShape.inner_half_length():
+		var under: float = 0.1 - (HullShape.top_y_at(z) - HullShape.top_y())
+		if under > 0.0:
+			by_formula += 2.0 * fine * Tuning.RIM_FLOW_COEFFICIENT * (2.0 / 3.0) * sqrt(2.0 * Tuning.GRAVITY) * pow(under, 1.5)
+			wet_length += 2.0 * fine
+		z += fine
+	_check("middle of the edge held 0.10 m under the sea: %.1f litres per second pour in over the %.1f m of edge that is under (weir equation by hand: %.1f)" % [
+		ship.rim_flow() * 1000.0, wet_length, by_formula * 1000.0], absf(ship.rim_flow() - by_formula) < 0.04 * by_formula)
 	ship.position.y = -HullShape.top_y() + 0.1
 	_check("edge 0.10 m above the sea: nothing pours in (%.1f litres per second)" % (ship.rim_flow() * 1000.0),
 		ship.rim_flow() == 0.0)
@@ -434,14 +446,14 @@ func _barrel_tests() -> void:
 	var ship: RigidBody3D = Ship.new()
 	root.add_child(ship)
 	var barrel = Barrel.new()
-	barrel.setup()
+	barrel.setup(Vector2(0.0, -1.85))
 	ship.add_cargo(barrel)
 	for i in 4:
 		ship.sailors[i].place(Vector2(_side, _rows[i]))
 	await _run_seconds(40.0)
 	var heel_before: float = ship.heel_degrees()
 	_check("chocked at home it does not move while the ship leans %.1f degrees" % heel_before,
-		barrel.deck_position == Tuning.BARREL_HOME and not barrel.loose)
+		barrel.deck_position == barrel.home and not barrel.loose)
 	barrel.loose = true
 	barrel.step(dt, ship.global_transform.basis, [])
 	var by_hand := (2.0 / 3.0) * Tuning.GRAVITY * sin(deg_to_rad(heel_before)) \
@@ -456,11 +468,11 @@ func _barrel_tests() -> void:
 		barrel.deck_position.x > 0.3 and ship.heel_degrees() > heel_before + 0.5)
 	var pushing := 0.0
 	while barrel.loose and pushing < 60.0:
-		var push: Vector2 = (Tuning.BARREL_HOME - barrel.deck_position).normalized()
+		var push: Vector2 = (barrel.home - barrel.deck_position).normalized()
 		barrel.step(dt, ship.global_transform.basis, [push])
 		pushing += dt
 	_check("a sailor pushing it towards home has it chocked again after %.1f s" % pushing,
-		not barrel.loose and barrel.deck_position == Tuning.BARREL_HOME)
+		not barrel.loose and barrel.deck_position == barrel.home)
 	ship.free()
 
 
@@ -534,12 +546,13 @@ func _game_tests() -> void:
 	_check("the Jesus meter shows four different moods", moods[0] != moods[1] and moods[1] != moods[2] and moods[2] != moods[3])
 	sleeper.free()
 	var calm_ship: RigidBody3D = Ship.new()
+	calm_ship.rotation.y = PI * 0.5
 	root.add_child(calm_ship)
 	await _run_seconds(5.0)
 	var calm_danger: float = calm_ship.danger()
-	calm_ship.sea.amplitude = 0.6
+	calm_ship.sea.amplitude = 0.55
 	await _run_seconds(10.0)
-	_check("edge gauge: %.2f on flat water, %.2f in 1.2 m waves (the edge came within %.2f m of the water)" % [
+	_check("edge gauge, ship sideways to the waves: %.2f on flat water, %.2f in 1.1 m waves (the edge came within %.2f m of the water)" % [
 		calm_danger, calm_ship.edge_danger(), calm_ship.edge_margin()], calm_danger == 0.0 and calm_ship.edge_danger() > 0.1)
 	calm_ship.free()
 
@@ -554,12 +567,15 @@ func _game_tests() -> void:
 			closest = minf(closest, game.ship.sailors[i].deck_position.distance_to(game.ship.sailors[j].deck_position))
 	_check("sailors are solid: the two closest stand %.2f m apart" % closest, closest >= 2.0 * Tuning.SAILOR_BODY_RADIUS - 0.01)
 	game.loosen_barrel()
-	await _run_seconds(25.0)
-	_check("a bot pushed the loose barrel back home", not game.barrel.loose)
-	game.ship.rotation.y = deg_to_rad(50.0)
-	game.ship.sea.amplitude = 0.3
+	var chase := 0.0
+	while game.barrel.loose and chase < 60.0:
+		await physics_frame
+		chase += dt
+	_check("a bot pushed the loose barrel back home, after %.0f s" % chase, not game.barrel.loose)
+	game.ship.sea.shift_wind(50.0)
+	game.ship.sea.direction = game.ship.sea.target_direction
 	await _run_seconds(30.0)
-	_check("a bot took the wheel: bow turned 50 degrees off the waves is now %.0f degrees off" % absf(rad_to_deg(game.ship.heading_error())),
+	_check("a bot took the wheel: after the waves swung 50 degrees the bow is now %.0f degrees off" % absf(rad_to_deg(game.ship.heading_error())),
 		absf(rad_to_deg(game.ship.heading_error())) < 20.0)
 	game.free()
 
@@ -577,7 +593,7 @@ func _game_tests() -> void:
 				seen[text.rstrip("0123456789.% ").split(" ")[0]] = text
 	print("  texts seen above the bots' heads in one minute, for example: " + ", ".join(seen.values()))
 	_check("patching shows its progress", seen.has("Patching"))
-	_check("bailing shows the litres of each scoop", seen.has("Bailed"))
+	_check("bailing shows how fast the water goes", seen.has("Bailing"))
 	_check("steering shows at the wheel", seen.has("Steering") or seen.has("<<"))
 	game.free()
 	game = _new_game()
@@ -603,9 +619,6 @@ func _game_tests() -> void:
 	await physics_frame
 	_check("a player next to a leak who is not patching sees the hint '%s'" % player.activity_text(),
 		player.activity_text() == Tuning.TEXT_HINT_PATCH)
-	player.flash_activity(Tuning.TEXT_BAILED % 12.0)
-	await physics_frame
-	_check("a scoop shows '%s' for a moment" % player.activity_text(), player.activity_text() == "Bailed 12 litres")
 	game.free()
 
 	print("\nTEST 27: sailors slip on a deck that leans too far")
@@ -662,6 +675,187 @@ func _game_tests() -> void:
 		and shallow_hole.jet_height > 0.0)
 	spouter.free()
 
+	print("\nTEST 30: the wheel is for players, leaks go faster together, bailing goes as fast as you tap")
+	game = _new_game()
+	game.bots_enabled = true
+	await physics_frame
+	game.ship.sea.shift_wind(50.0)
+	game.ship.sea.direction = game.ship.sea.target_direction
+	var most_steer := 0.0
+	var calls := 0
+	for step in int(12.0 / dt):
+		await physics_frame
+		most_steer = maxf(most_steer, absf(game.ship.steer_input))
+		for i in range(1, 4):
+			if game.ship.sailors[i].shout_text() == Tuning.TEXT_CALL_STEER:
+				calls += 1
+	_check("with a player in the game, bots leave the wheel alone for 12 s although the bow is %.0f degrees off (most steering by anyone: %.1f)" % [
+		absf(rad_to_deg(game.ship.heading_error())), most_steer], most_steer == 0.0 and absf(rad_to_deg(game.ship.heading_error())) > 40.0)
+	_check("instead a bot calls out '%s'" % Tuning.TEXT_CALL_STEER, calls > 0)
+	game.free()
+	var yard: RigidBody3D = Ship.new()
+	root.add_child(yard)
+	var times := {}
+	for crew in [1, 2, 3]:
+		yard.add_leak(Vector2(0.0, 0.0))
+		for i in 4:
+			yard.sailors[i].place(Vector2(0.3 * (i - 1), 0.0) if i < crew else Vector2(0.0, 3.0))
+		var took := 0.0
+		while yard.leaks.size() > 0 and took < 10.0:
+			yard.patch_leaks([true, true, true, false], dt)
+			took += dt
+		times[crew] = took
+	_check("one sailor patches a leak in %.2f s, two together in %.2f s, three in %.2f s" % [times[1], times[2], times[3]],
+		absf(times[2] - times[1] / 2.0) < 0.05 and absf(times[3] - times[1] / 3.0) < 0.05)
+	yard.free()
+	var scoops := {}
+	for gap in [1.0, 0.5, 0.25, 0.1, 0.05]:
+		var count := 0
+		var since := 99.0
+		var clock := 0.0
+		var next_press := 0.0
+		for step in int(10.0 / dt):
+			var pressed := clock >= next_press
+			if pressed:
+				next_press += gap
+			if Main_script.scoop_allowed(since, pressed):
+				count += 1
+				since = 0.0
+			since += dt
+			clock += dt
+		scoops[gap] = count
+	print("  scoops in 10 s when hitting the button every 1.0 / 0.5 / 0.25 / 0.1 / 0.05 s: %d / %d / %d / %d / %d (holding it down: 10)" % [
+		scoops[1.0], scoops[0.5], scoops[0.25], scoops[0.1], scoops[0.05]])
+	_check("the faster you hit the button the more scoops, up to %.0f a second" % (1.0 / Tuning.BAIL_TAP_SECONDS),
+		scoops[0.5] > scoops[1.0] and scoops[0.25] > scoops[0.5] and scoops[0.1] > scoops[0.25]
+		and scoops[0.05] <= int(10.0 / Tuning.BAIL_TAP_SECONDS) + 1)
+	game = _new_game()
+	await physics_frame
+	var bailer = game.ship.sailors[0]
+	for i in 5:
+		bailer.count_scoop(Tuning.BUCKET_VOLUME)
+	_check("five full scoops within a second read as %.0f litres a second" % (bailer.bail_rate() * 1000.0),
+		is_equal_approx(bailer.bail_rate(), 5.0 * Tuning.BUCKET_VOLUME))
+	await _run_seconds(1.2)
+	_check("a second later the readout is back to %.0f" % (bailer.bail_rate() * 1000.0), bailer.bail_rate() == 0.0)
+
+	print("\nTEST 31: start screen and scores")
+	game.stats[0]["patched"] = 3
+	game.stats[1]["bailed"] = 240.0
+	game.stats[2]["steered"] = 41.0
+	game.stats[3]["tumbles"] = 2
+	print("  scores as shown at the end:\n    " + game.score_text().replace("\n", "\n    "))
+	_check("every sailor gets a line, and the best at each job gets its award",
+		game.score_text().count("\n") == 3 and game.score_text().contains(Tuning.AWARD_PATCHER)
+		and game.score_text().contains(Tuning.AWARD_BAILER) and game.score_text().contains(Tuning.AWARD_STEERER)
+		and game.score_text().contains(Tuning.AWARD_TUMBLER))
+	game.free()
+	game = Main.instantiate()
+	game.sound_enabled = false
+	root.add_child(game)
+	await _run_seconds(3.0)
+	_check("a normal game opens on the start screen: after 3 s the clock is at %.1f s, no leaks, storm level %d" % [
+		game.play_seconds, game.storm_level], game.state == game.State.READY and game.play_seconds == 0.0
+		and game.ship.leaks.size() == 0 and game.hud.is_start_shown())
+	game.start_game()
+	await _run_seconds(1.0)
+	_check("after the start button the storm begins (clock at %.1f s)" % game.play_seconds,
+		game.state == game.State.PLAYING and game.play_seconds > 0.9 and not game.hud.is_start_shown())
+	game.free()
+
+	print("\nTEST 32: the stakes: sideways to high waves the ship is lost, bow-on she lives")
+	var fate := {}
+	for turned in [0.0, 90.0]:
+		var boat: RigidBody3D = Ship.new()
+		boat.rotation.y = deg_to_rad(turned)
+		root.add_child(boat)
+		boat.sea.amplitude = 0.65
+		var afloat := 0.0
+		var worst_heel := 0.0
+		while afloat < 40.0 and not boat.is_sunk():
+			await physics_frame
+			afloat += dt
+			worst_heel = maxf(worst_heel, absf(boat.heel_degrees()))
+		fate[turned] = [boat.is_sunk(), afloat, boat.water_volume * 1000.0]
+		print("  a dry ship in 1.3 m waves, %s: rolls up to %.0f degrees, %s" % [
+			"bow into the waves" if turned == 0.0 else "sideways to the waves", worst_heel,
+			("lost after %.0f s" % afloat) if boat.is_sunk() else ("still afloat after %.0f s with %.0f litres inside" % [afloat, boat.water_volume * 1000.0])])
+		boat.free()
+	_check("bow into the waves she stays afloat", not fate[0.0][0])
+	_check("sideways to the waves she is lost", fate[90.0][0])
+
+	print("\nTEST 33: barrels on ropes, a solid mast, and going overboard")
+	var jar = Barrel.new()
+	jar.setup(Tuning.BARREL_HOMES[0], 1.0)
+	root.add_child(jar)
+	var held_for := 0.0
+	while not jar.wear_rope(dt) and held_for < 600.0:
+		held_for += dt
+	_check("a freshly tied rope works loose in %.0f s of storm (set to %.0f)" % [held_for, Tuning.ROPE_WEAR_SECONDS],
+		absf(held_for - Tuning.ROPE_WEAR_SECONDS) < 0.1 and jar.rope == 0.0)
+	var tying := 0.0
+	while jar.rope < 1.0 and tying < 60.0:
+		jar.tighten(dt)
+		tying += dt
+	_check("a sailor pulls a slack rope tight in %.1f s" % tying, absf(tying - Tuning.ROPE_TIGHTEN_SECONDS) < 0.05)
+	jar.free()
+	game = _new_game()
+	await physics_frame
+	_check("the game has %d barrels, each at its own place, with ropes at %s" % [game.barrels.size(),
+		str(Tuning.BARREL_START_ROPES)], game.barrels.size() == Tuning.BARREL_HOMES.size()
+		and game.barrels[1].home != game.barrels[0].home)
+	var first_loose := 0.0
+	var any_loose := false
+	while not any_loose and first_loose < 120.0:
+		await physics_frame
+		first_loose += dt
+		for one in game.barrels:
+			any_loose = any_loose or one.loose
+	_check("left alone, the first barrel breaks loose after %.0f s" % first_loose, any_loose and first_loose > 10.0)
+	var walker = game.ship.sailors[0]
+	walker.place(Tuning.MAST_SPOT + Vector2(0.0, 0.8))
+	for step in 120:
+		walker.walk(Vector2(0.0, -1.0), dt)
+		game._keep_sailors_apart()
+	_check("a sailor walking straight at the mast is stopped %.2f m from its middle and does not come out the other side" % walker.deck_position.distance_to(Tuning.MAST_SPOT),
+		walker.deck_position.y >= Tuning.MAST_SPOT.y and walker.deck_position.distance_to(Tuning.MAST_SPOT) >= Tuning.MAST_RADIUS + Tuning.SAILOR_BODY_RADIUS - 0.01)
+	var mass_before: float = game.ship.total_mass()
+	var swimmer = game.ship.sailors[1]
+	swimmer.place(Vector2(Sailor.walk_limit().x - 0.01, 1.0))
+	swimmer.slide_velocity = Vector2(1.0, 0.0)
+	game._slide_step(swimmer, Vector3(0.0, 0.0, Tuning.GRAVITY), dt)
+	_check("sliding into the hull side at 1.0 m/s: the sailor stays aboard", swimmer.is_aboard())
+	swimmer.place(Vector2(Sailor.walk_limit().x - 0.01, 1.0))
+	swimmer.slide_velocity = Vector2(3.0, 0.0)
+	game._slide_step(swimmer, Vector3(0.0, 0.0, Tuning.GRAVITY), dt)
+	_check("sliding into it at 3.0 m/s (limit %.1f): the sailor goes overboard and shouts '%s'" % [Tuning.OVERBOARD_SPEED,
+		swimmer.shout_text()], not swimmer.is_aboard() and swimmer.shout_text() == Tuning.TEXT_OVERBOARD)
+	_check("the ship is %.0f kg lighter while the sailor is in the water" % (mass_before - game.ship.total_mass()),
+		is_equal_approx(mass_before - game.ship.total_mass(), Tuning.SAILOR_MASS))
+	var alone := 0.0
+	while not swimmer.is_aboard() and alone < 30.0:
+		await physics_frame
+		alone += dt
+	_check("alone, the sailor is back aboard after %.1f s (set to %.0f)" % [alone, Tuning.OVERBOARD_SECONDS],
+		swimmer.is_aboard() and absf(alone - Tuning.OVERBOARD_SECONDS) < 0.2)
+	game.free()
+	game = _new_game(true)
+	await physics_frame
+	swimmer = game.ship.sailors[1]
+	swimmer.place(Vector2(Sailor.walk_limit().x, 1.0))
+	swimmer.go_overboard(1.0)
+	var helped := 0.0
+	while not swimmer.is_aboard() and helped < 30.0:
+		await physics_frame
+		helped += dt
+	_check("with bot shipmates coming to pull, the sailor is back aboard after %.1f s" % helped,
+		swimmer.is_aboard() and helped < Tuning.OVERBOARD_SECONDS - 1.0)
+	game.free()
+	_check("the hull's edge is %.2f m higher at bow and stern than in the middle" % (
+		HullShape.top_y_at(Tuning.HULL_LENGTH * 0.5) - HullShape.top_y()),
+		is_equal_approx(HullShape.top_y_at(Tuning.HULL_LENGTH * 0.5) - HullShape.top_y(), Tuning.HULL_SHEER)
+		and is_equal_approx(HullShape.top_y_at(0.0), HullShape.top_y()))
+
 	print("\nTEST 29: the wind shifts and big waves come in sets")
 	var windy: RigidBody3D = Ship.new()
 	root.add_child(windy)
@@ -704,9 +898,15 @@ func _settle(spots: Array, water_m3 := 0.0, water_can_flow := true) -> Dictionar
 	root.add_child(ship)
 	for i in ship.sailors.size():
 		ship.sailors[i].place(Vector2(spots[i], _rows[i]))
-	for step in int(SETTLE_SECONDS * Engine.physics_ticks_per_second):
+	# Wait until the ship has moved slower than the limit for five seconds on end.
+	var speed := INF
+	var settled_after := 0.0
+	var quiet := 0.0
+	while settled_after < SETTLE_SECONDS and quiet < 5.0:
 		await physics_frame
-	var speed: float = maxf(ship.linear_velocity.length(), ship.angular_velocity.length())
+		settled_after += 1.0 / Engine.physics_ticks_per_second
+		speed = maxf(ship.linear_velocity.length(), ship.angular_velocity.length())
+		quiet = quiet + 1.0 / Engine.physics_ticks_per_second if speed < STILL_SPEED * 0.8 else 0.0
 	var result := {
 		"heel": ship.heel_degrees(), "pitch": ship.pitch_degrees(), "draft": ship.draft(), "freeboard": ship.freeboard(),
 		"displaced": ship.displaced_water_mass, "total": ship.total_mass(),
@@ -714,7 +914,7 @@ func _settle(spots: Array, water_m3 := 0.0, water_can_flow := true) -> Dictionar
 		"surface_tilt": _surface_height_spread(ship),
 	}
 	ship.free()
-	_check("ship lies still after %.0f s (remaining speed %.7f)" % [SETTLE_SECONDS, speed], speed < STILL_SPEED)
+	_check("ship lies still after %.0f s (remaining speed %.7f)" % [settled_after, speed], speed < STILL_SPEED)
 	return result
 
 

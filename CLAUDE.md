@@ -31,7 +31,8 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 
 ## How to run
 
-- Tests: `./run_tests.sh` (exit code 0 means all passed; takes about five minutes).
+- Tests: `./run_tests.sh` (exit code 0 means all passed; takes ten to fifteen minutes, so run it
+  in the background and wait for it).
 - Bot playtests: `./run_playtests.sh 3` lets bot crews play whole games without
   graphics and prints one line per game (how it ended, how long it took, how
   the water level developed). Use it to check balance after tuning changes.
@@ -47,9 +48,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/sailor.gd`: one sailor walking in the ship.
 - `scripts/leak.gd`: one leak (a hole in the hull) and its patching.
 - `scripts/cargo.gd`, `scripts/barrel.gd`, `scripts/jesus.gd`: heavy things
-  lying in the ship: the loose barrel and the sleeping Jesus.
+  lying in the ship: the barrels (drawn as clay storage jars) on their ropes
+  and the sleeping Jesus.
 - `scripts/storm.gd`: game rules for how the storm grows in steps.
 - `scripts/bot.gd`: computer-controlled sailors and their personalities.
+- `scripts/models.gd`: looks only: builds the figures, barrel, wheel and mast
+  out of simple shapes.
 - `scripts/main.gd`: the game itself: rules, controls, weather, endings.
 - `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
 - `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
@@ -68,6 +72,13 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - Physics (forces, flows) lives in `ship.gd` and `physics_laws.gd`. Game rules
   (when leaks appear, what a button does, what a bot wants) are not physics
   and live in `main.gd`, `storm.gd` and `bot.gd`; say so in their comments.
+- The setting is a fishing boat on the Sea of Galilee around 30 AD. Keep the
+  looks to that time: no ship's wheel (a steering oar), no wooden casks (clay
+  jars), tunics and head cloths, an oil lamp. In the code the steering oar
+  still goes by the old name "wheel".
+- Balance is judged by the ladder in `./run_playtests.sh`: a crew that does
+  nothing must sink clearly sooner than one that works but never steers, and
+  that one clearly sooner than a crew that does everything.
 - The inside water lies level from side to side only. Lengthways it follows
   the ship (ribs across the bottom stop it running along the hull).
 - Scripts load each other with `preload`, not `class_name`, so the tests run
