@@ -58,9 +58,13 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
 - `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
 - `scripts/audio.gd`: plays the soundtrack, weather, noises and voices.
-- `audio/`: the sound files. They are all made by `tools/make_audio.py` from
-  arithmetic alone (no recordings). Change a sound by changing that script
-  and running it again; do not edit the files by hand.
+- `audio/`: the sound files. Most are made by `tools/make_audio.py` from
+  arithmetic alone. Rain, waves, wind, thunder, splashes, knocking and the
+  creak are then replaced by pieces of public-domain recordings by
+  `tools/fetch_recordings.py`; `audio/SOURCES.md` lists them. To rebuild, run
+  the first script and then the second. Do not edit the files by hand.
+- `tools/fetch_recordings.py`: downloads those recordings from Wikimedia
+  Commons (slowly: the site refuses fast downloads) and cuts the pieces.
 - `tools/make_audio.py`: makes every sound file. Needs numpy and ffmpeg.
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.

@@ -1,2 +1,4 @@
 .godot/
 *.import
+.audio_sources/
+__pycache__/
