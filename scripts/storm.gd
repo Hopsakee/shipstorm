@@ -21,6 +21,11 @@ static func leak_interval(level: int) -> float:
 	return Tuning.LEAK_INTERVAL_START / level
 
 
+## Wind speed in metres per second at a storm level.
+static func wind_speed(level: int) -> float:
+	return Tuning.WIND_SPEED_START + Tuning.WIND_SPEED_PER_LEVEL * (level - 1)
+
+
 ## How far the storm has built up, from 0 (level 1) to 1 (highest level). For looks and sound.
 static func strength(level: int) -> float:
 	return float(level - 1) / float(Tuning.STORM_MAX_LEVEL - 1)

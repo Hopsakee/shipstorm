@@ -36,6 +36,10 @@ var sea := Sea.new()
 var cargo: Array = []
 ## Steering oar: -1 = pushed fully to turn the bow left, +1 = fully right, 0 = nobody steering.
 var steer_input := 0.0
+## How much of the sail is out: 0 = all taken in, 1 = fully out and catching the wind.
+var sail_out := 0.0
+## Wind speed in m/s. The wind blows the way the waves travel.
+var wind_speed := 0.0
 var _rim_points: PackedVector3Array    # points along the hull's top edge
 var _rim_lengths: PackedFloat32Array   # how many metres of edge each point stands for
 var _hull_volume := 0.0                # m^3 of the whole hull, the most water it can push aside
@@ -58,6 +62,27 @@ var _capacity := 0.0                   # m^3 of water that fits inside, brim-ful
 var _surface_height := 0.0             # height of the inside water surface above the ship's centre
 var _surface_normal := Vector3.UP      # "straight up" as seen from the ship
 var _surface_mesh := ImmediateMesh.new()
+var _sail_pivot: Node3D                # looks: the sail hangs from here
+var _sail_material: ShaderMaterial
+
+## Looks only: the sail billows and snaps more the harder it blows.
+const SAIL_SHADER := "
+shader_type spatial;
+render_mode cull_disabled;
+uniform vec4 color : source_color = vec4(0.86, 0.8, 0.66, 1.0);
+uniform float wind = 0.2;
+void vertex() {
+	float hang = 0.5 - UV.y;
+	float free = 1.0 - UV.y;
+	VERTEX.z += sin(UV.x * 3.14159) * (0.25 + 0.5 * wind) * (0.3 + UV.y)
+		+ sin(UV.y * 9.0 + TIME * (4.0 + 14.0 * wind) + UV.x * 5.0) * 0.12 * wind * UV.y + hang * 0.0 + free * 0.0;
+}
+void fragment() {
+	float seam = step(0.94, fract(UV.x * 5.0));
+	ALBEDO = color.rgb * (1.0 - 0.18 * seam);
+	ROUGHNESS = 0.95;
+}
+"
 
 
 func _init() -> void:
@@ -169,6 +194,19 @@ func edge_margin() -> float:
 		var world := global_transform * point
 		lowest = minf(lowest, world.y - sea.height_at(world.x, world.z))
 	return lowest
+
+
+## The point of the hull's edge that is closest to the waves right now, in the ship's own directions.
+func lowest_edge_point() -> Vector3:
+	var lowest := INF
+	var where := Vector3.ZERO
+	for point in _rim_points:
+		var world := global_transform * point
+		var margin := world.y - sea.height_at(world.x, world.z)
+		if margin < lowest:
+			lowest = margin
+			where = point
+	return where
 
 
 ## The edge gauge: 0 = the edge stayed well clear of the waves lately,
@@ -304,6 +342,23 @@ func leak_head(leak) -> float:
 	return sea_height_at_local(leak.position) - maxf(hole_height, _inside_level_at(leak.position))
 
 
+## The wind's push on the sail right now, in newton, as a force in the world.
+func sail_force() -> Vector3:
+	var push := Laws.wind_force(Tuning.AIR_DENSITY, Tuning.SAIL_DRAG, Tuning.SAIL_AREA * sail_out, wind_speed)
+	return Vector3(sea.direction.x, 0.0, sea.direction.y) * push
+
+
+## The point on the mast where the wind's push on the sail acts, in the ship's own directions.
+func sail_center_local() -> Vector3:
+	return Vector3(Tuning.MAST_SPOT.x, HullShape.inner_bottom_y(Tuning.MAST_SPOT.x) + Tuning.SAIL_CENTER_HEIGHT,
+		Tuning.MAST_SPOT.y)
+
+
+## Sailors haul on the sail for a time step: `hands` sailors take it in that much faster.
+func furl_sail(hands: int, delta: float) -> void:
+	sail_out = maxf(sail_out - hands * delta / Tuning.SAIL_FURL_SECONDS, 0.0)
+
+
 ## Gravity as felt on the ship's floor: x and y = the pull along the floor
 ## (to starboard, to the stern), z = the pull pressing onto the floor.
 func floor_gravity() -> Vector3:
@@ -393,6 +448,11 @@ func _physics_process(delta: float) -> void:
 	force += water["force"]
 	turning += water["torque"]
 	displaced_water_mass = water["displaced_mass"]
+	# The wind's push on whatever sail is out, acting high up on the mast: it
+	# leans the ship over, turns it, and drives it downwind (drag equation).
+	var sail_push := sail_force()
+	force += sail_push
+	turning += Laws.torque(basis * sail_center_local(), sail_push)
 	# Waves turn a long hull sideways to them (Munk moment)...
 	turning.y += Laws.munk_moment(Tuning.WATER_DENSITY,
 		Laws.wave_mean_speed_squared(sea.amplitude, Tuning.WAVE_LENGTH, Tuning.GRAVITY),
@@ -477,6 +537,9 @@ func _add_crossing(points: PackedVector3Array, a: Vector3, b: Vector3) -> void:
 
 
 func _process(_delta: float) -> void:
+	_sail_pivot.visible = sail_out > 0.01
+	_sail_pivot.scale.y = maxf(sail_out, 0.01)
+	_sail_material.set_shader_parameter("wind", clampf(wind_speed / 25.0, 0.0, 1.0))
 	_surface_mesh.clear_surfaces()
 	var outline := water_surface_outline()
 	if outline.size() < 3:
@@ -591,6 +654,25 @@ func _build_hull_model() -> void:
 	var mast := Models.mast(Tuning.MAST_HEIGHT, stays)
 	mast.position = foot
 	add_child(mast)
+	# The sail itself, hanging from the yard. It is drawn as far out as the physics says it is.
+	_sail_pivot = Node3D.new()
+	_sail_pivot.position = foot + Vector3(0.0, Tuning.MAST_HEIGHT * 0.84 - 0.1, 0.08)
+	add_child(_sail_pivot)
+	var cloth := MeshInstance3D.new()
+	var sheet := PlaneMesh.new()
+	sheet.size = Vector2(Tuning.SAIL_WIDTH, Tuning.SAIL_AREA / Tuning.SAIL_WIDTH)
+	sheet.subdivide_width = 10
+	sheet.subdivide_depth = 10
+	sheet.orientation = PlaneMesh.FACE_Z
+	cloth.mesh = sheet
+	cloth.position.y = -sheet.size.y * 0.5
+	var cloth_shader := Shader.new()
+	cloth_shader.code = SAIL_SHADER
+	_sail_material = ShaderMaterial.new()
+	_sail_material.shader = cloth_shader
+	_sail_material.set_shader_parameter("color", Tuning.SAIL_COLOR)
+	cloth.material_override = _sail_material
+	_sail_pivot.add_child(cloth)
 	# Fishing gear stowed along the sides, out of the way of the sailors' feet.
 	var gear_x := half_beam - 0.2
 	var gear := [[Models.net_heap(), Vector3(-gear_x, 0.0, 1.2)], [Models.fish_basket(), Vector3(gear_x, 0.0, -0.2)],

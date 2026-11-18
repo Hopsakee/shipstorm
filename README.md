@@ -8,13 +8,14 @@ Needs Godot 4.7.2 stable (Linux).
 - Start the game: `godot --path .` (or open the project in Godot and press F5)
 - Run the tests: `./run_tests.sh`
 - Let bots play whole games and report: `./run_playtests.sh 3`
+- Make all sound files again: `python3 tools/make_audio.py` (needs numpy and ffmpeg)
 
 ## Controls
 
 | What | Gamepad | Keyboard |
 |---|---|---|
 | Walk | left stick or d-pad | arrow keys or WASD |
-| Patch a leak (faster with two), work the steering oar, tie down a jar, pull a shipmate out of the water | hold A | hold Space |
+| Take in the sail at the mast, patch a leak (both faster with two), work the steering oar, tie down a jar, pull a shipmate out of the water | hold A | hold Space |
 | Bail: the faster you hit it, the faster it goes | hit A | hit Space |
 | Steer while holding the steering oar | stick left / right | left / right |
 | Climb back in after going overboard | hit A | hit Space |

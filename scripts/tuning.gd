@@ -59,6 +59,20 @@ const WAVE_CHANGE_PER_SECOND := 0.06 # m per second: how fast the waves grow to 
 const CALM_SECONDS := 5.0            # how long the storm takes to go quiet after Jesus wakes
 const SINK_END_SECONDS := 4.0        # how long the sinking is shown before the ending text
 
+# --- The sail and the wind ---------------------------------------------------------
+const AIR_DENSITY := 1.2             # kg/m^3
+const SAIL_AREA := 14.0 # m^2 of sail when it is fully out
+const SAIL_WIDTH := 4.2              # m, how wide the sail is; its height follows from its area
+const SAIL_DRAG := 1.2               # how hard a loose sail catches the wind (drag coefficient of a flat sheet)
+const SAIL_CENTER_HEIGHT := 2.6 # m above the foot of the mast: where the wind's push on the sail acts
+const WIND_SPEED_START := 3.0        # m/s of wind at storm level 1
+const WIND_SPEED_PER_LEVEL := 2.2    # m/s added per storm level
+const SAIL_FURL_SECONDS := 9.0       # how long one sailor needs to take the whole sail in (two do it in half the time)
+const SAIL_REACH := 1.1              # m, how close to the mast a sailor must stand to haul on the sail
+const SAIL_LOOSE_LEVELS := [6, 10]   # at these storm levels the wind tears part of the sail loose again
+const SAIL_LOOSE_AMOUNT := 0.6       # how much of the sail comes loose then (1 = all of it)
+const BOT_SAIL_FROM := 0.05          # a bot goes to take in the sail when more than this much of it is out
+
 # --- Wind shifts and big waves: what keeps the sailor at the wheel busy ---------------
 const WIND_SHIFT_EVERY_LEVELS := 2   # the wind (and with it the waves) changes direction every so many storm levels
 const WIND_SHIFT_MIN_DEGREES := 25.0 # smallest change of direction
@@ -124,8 +138,10 @@ const SHOUT_EVERY_SECONDS_LOW := 4.0  # s between shouts when the danger has jus
 const SHOUT_EVERY_SECONDS_HIGH := 0.7 # s between shouts just before sinking
 const SHOUT_PANIC_FROM := 0.6        # from this danger level the shouts turn to panic
 const SHOUT_SECONDS := 1.5           # how long a shout stays visible
-const MUSIC_BPM_CALM := 84.0         # music tempo with no danger
-const MUSIC_BPM_PANIC := 190.0       # music tempo just before sinking
+const MUSIC_VOLUME := 0.7           # how loud the soundtrack is next to the other sounds
+const VOICE_VOLUME := 0.9
+const MUSIC_HIGH_FROM := 0.3         # the driving layer of the soundtrack starts to come in at this tension
+const MUSIC_HIGH_FULL := 0.85        # and is at full strength at this tension
 const JESUS_RESTLESS_DEGREES := 14.0 # how far he tosses in his sleep at full danger
 
 # --- Computer-controlled sailors ------------------------------------------------------------
@@ -170,14 +186,14 @@ const WOOD_LIGHT_COLOR := Color(0.58, 0.4, 0.25) # every other plank, for a plan
 const WOOD_DARK_COLOR := Color(0.22, 0.14, 0.09) # ribs, edge trim, mast, barrel hoops
 const SKIN_COLOR := Color(0.93, 0.74, 0.58)
 const EYE_COLOR := Color(0.08, 0.08, 0.1)
-const SAIL_COLOR := Color(0.86, 0.8, 0.66) 
+const SAIL_COLOR := Color(0.66, 0.6, 0.47) 
 const HAIR_COLOR := Color(0.3, 0.2, 0.12)
 const CUSHION_COLOR := Color(0.7, 0.15, 0.2)
 const LANTERN_COLOR := Color(1.0, 0.8, 0.4)
 const LANTERN_LIGHT_ENERGY := 2.0
 const LANTERN_LIGHT_RANGE := 7.0
 const MAST_SPOT := Vector2(0.0, -0.6)   # where the mast stands (x to starboard, y towards the stern); looks only
-const MAST_HEIGHT := 4.6 
+const MAST_HEIGHT := 5.2 
 const RIB_SPACING := 0.7             # m between the ribs drawn across the hull bottom
 const PROW_LENGTH := 1.0             # m, looks only: how far the pointed bow and stern reach beyond the hull
 const STEM_POST_HEIGHT := 0.9        # m, looks only: the posts that rise at bow and stern
@@ -238,6 +254,7 @@ const CAMERA_LOOK_AT := Vector3(0.0, 0.0, 0.4)
 const CAMERA_START_POSITION := Vector3(0.0, 3.2, 14.0)  # the low view from astern on the start screen and after the calm
 const CAMERA_START_LOOK_AT := Vector3(0.0, 1.6, 0.0)
 const CAMERA_GLIDE_SECONDS := 2.5    # how long the camera takes to move between its two views
+const SPRAY_FROM_MARGIN := 0.3       # m: spray flies when the hull's edge is this close to the waves
 const FOG_FAIR := 0.003              # how hazy the air is on a fair evening
 const FOG_STORM := 0.012             # and in the full storm
 const CAMERA_FOV := 50.0         # degrees
@@ -251,6 +268,10 @@ const TEXT_SUNK_BODY := "You tried on your own for %s.\nThere was someone asleep
 const TEXT_PLAY_AGAIN := "Press Enter or Start to play again"
 # What appears above a sailor's head while they work.
 const TEXT_WIND_SHIFT := "The wind shifts!"
+const TEXT_SAIL_START := "The storm is here. Take in the sail!"
+const TEXT_SAIL_LOOSE := "The sail has torn loose!"
+const TEXT_SAIL_HAULING := "Taking in the sail %d%%"
+const TEXT_HINT_SAIL := "Hold Space / A to take in the sail"
 const TEXT_BIG_WAVE := "Big waves coming!"
 const TEXT_KNOCKED := "Ouch!"
 const TEXT_SLIPPING := "Whoa!"

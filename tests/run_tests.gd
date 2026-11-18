@@ -533,9 +533,27 @@ func _game_tests() -> void:
 	_check("red flash: off at danger %.2f, half strength at %.2f, full at 1.00" % [Tuning.DANGER_FLASH_FROM,
 		(1.0 + Tuning.DANGER_FLASH_FROM) * 0.5], Hud.flash_strength(Tuning.DANGER_FLASH_FROM) == 0.0
 		and is_equal_approx(Hud.flash_strength((1.0 + Tuning.DANGER_FLASH_FROM) * 0.5), 0.5) and Hud.flash_strength(1.0) == 1.0)
-	_check("music: a note every %.3f s when calm, every %.3f s just before sinking" % [
-		GameAudio.note_seconds(0.0), GameAudio.note_seconds(1.0)],
-		GameAudio.note_seconds(1.0) < GameAudio.note_seconds(0.5) and GameAudio.note_seconds(0.5) < GameAudio.note_seconds(0.0))
+	var quiet_mix: Dictionary = GameAudio.music_levels(false, 0.1)
+	var loud_mix: Dictionary = GameAudio.music_levels(false, 0.9)
+	var calm_mix: Dictionary = GameAudio.music_levels(true, 0.0)
+	_check("soundtrack: the driving layer is at %.0f%% when things are fine and %.0f%% near the end; the tempo never changes" % [
+		quiet_mix["music_storm_high"] * 100.0, loud_mix["music_storm_high"] * 100.0],
+		quiet_mix["music_storm_high"] == 0.0 and loud_mix["music_storm_high"] == 1.0 and quiet_mix["music_storm"] == 1.0)
+	_check("on the start screen and after the calm only the gentle layer plays",
+		calm_mix["music_calm"] == 1.0 and calm_mix["music_storm"] == 0.0 and calm_mix["music_storm_high"] == 0.0)
+	var sounds = GameAudio.new()
+	root.add_child(sounds)
+	var missing := []
+	for sound in GameAudio.LOOPS + ["thunder1", "thunder2", "thunder3", "wave_crash", "splash", "splash_big", "hammer",
+			"patch_done", "rope", "creak", "thud", "sinking", "calm_chord", "level_drum"]:
+		if not sounds.has_sound(sound):
+			missing.append(sound)
+	for who in 4:
+		for kind in ["call", "alarm", "help", "ouch", "whoa", "steer", "heave"]:
+			if not sounds.has_sound("voice%d_%s" % [who + 1, kind]):
+				missing.append("voice%d_%s" % [who + 1, kind])
+	_check("all %d sound files are there and load (missing: %s)" % [GameAudio.LOOPS.size() + 14 + 28, str(missing)], missing.is_empty())
+	sounds.free()
 	var sleeper = Jesus.new()
 	sleeper.setup()
 	var moods := []
@@ -754,9 +772,9 @@ func _game_tests() -> void:
 	game.sound_enabled = false
 	root.add_child(game)
 	await _run_seconds(3.0)
-	_check("a normal game opens on the start screen: after 3 s the clock is at %.1f s, no leaks, storm level %d" % [
+	_check("a normal game opens on the start screen: after 3 s the clock is at %.1f s, no leaks, storm level %d, sail still fully out" % [
 		game.play_seconds, game.storm_level], game.state == game.State.READY and game.play_seconds == 0.0
-		and game.ship.leaks.size() == 0 and game.hud.is_start_shown())
+		and game.ship.leaks.size() == 0 and game.hud.is_start_shown() and game.ship.sail_out == 1.0)
 	game.start_game()
 	await _run_seconds(1.0)
 	_check("after the start button the storm begins (clock at %.1f s)" % game.play_seconds,
@@ -855,6 +873,55 @@ func _game_tests() -> void:
 		HullShape.top_y_at(Tuning.HULL_LENGTH * 0.5) - HullShape.top_y()),
 		is_equal_approx(HullShape.top_y_at(Tuning.HULL_LENGTH * 0.5) - HullShape.top_y(), Tuning.HULL_SHEER)
 		and is_equal_approx(HullShape.top_y_at(0.0), HullShape.top_y()))
+
+	print("\nTEST 34: the sail")
+	var push: float = Laws.wind_force(Tuning.AIR_DENSITY, Tuning.SAIL_DRAG, Tuning.SAIL_AREA, 15.0)
+	var push_by_hand := 0.5 * Tuning.AIR_DENSITY * Tuning.SAIL_DRAG * Tuning.SAIL_AREA * 15.0 * 15.0
+	_check("the whole sail in a 15 m/s wind is pushed with %.0f newton (drag equation by hand: %.0f)" % [push, push_by_hand],
+		absf(push - push_by_hand) < 0.01)
+	var lean := {}
+	for sail in [0.0, 1.0]:
+		var rig: RigidBody3D = Ship.new()
+		rig.rotation.y = PI * 0.5
+		root.add_child(rig)
+		rig.sail_out = sail
+		rig.wind_speed = 15.0
+		var most_lean := 0.0
+		for step in int(40.0 / dt):
+			await physics_frame
+			most_lean = maxf(most_lean, absf(rig.heel_degrees()))
+		lean[sail] = most_lean
+		print("  flat water, ship sideways to a 15 m/s wind, sail %s: leans up to %.1f degrees; after 40 s it is driven downwind at %.2f m/s and has been turned %.0f degrees" % [
+			"taken in" if sail == 0.0 else "fully out", most_lean, rig.linear_velocity.length(),
+			absf(rad_to_deg(rig.rotation.y)) - 90.0])
+		rig.free()
+	_check("with the sail out the wind leans the ship over; with the sail in it does not", lean[1.0] > lean[0.0] + 2.0 and lean[0.0] < 0.5)
+	var hauling := {}
+	for hands in [1, 2]:
+		var rig: RigidBody3D = Ship.new()
+		root.add_child(rig)
+		rig.sail_out = 1.0
+		var took := 0.0
+		while rig.sail_out > 0.0 and took < 60.0:
+			rig.furl_sail(hands, dt)
+			took += dt
+		hauling[hands] = took
+		rig.free()
+	_check("one sailor takes the whole sail in in %.1f s, two together in %.1f s" % [hauling[1], hauling[2]],
+		absf(hauling[1] - Tuning.SAIL_FURL_SECONDS) < 0.05 and absf(hauling[2] - Tuning.SAIL_FURL_SECONDS * 0.5) < 0.05)
+	game = _new_game(true)
+	await physics_frame
+	_check("the game starts with the sail out (%.0f%% after the first moment)" % (game.ship.sail_out * 100.0), game.ship.sail_out > 0.98)
+	var bots_took := 0.0
+	while game.ship.sail_out > 0.0 and bots_took < 60.0:
+		await physics_frame
+		bots_took += dt
+	_check("a bot crew has the sail in after %.0f s" % bots_took, game.ship.sail_out == 0.0)
+	game.storm_seconds = (Tuning.SAIL_LOOSE_LEVELS[0] - 1) * Tuning.STORM_STEP_SECONDS - 0.5
+	await _run_seconds(1.0)
+	_check("at storm level %d a gust tears the sail loose again (%.0f%% out)" % [Tuning.SAIL_LOOSE_LEVELS[0], game.ship.sail_out * 100.0],
+		game.ship.sail_out > 0.4)
+	game.free()
 
 	print("\nTEST 29: the wind shifts and big waves come in sets")
 	var windy: RigidBody3D = Ship.new()

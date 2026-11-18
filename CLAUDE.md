@@ -57,7 +57,11 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/main.gd`: the game itself: rules, controls, weather, endings.
 - `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
 - `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
-- `scripts/audio.gd`: music and sound, made by the program itself.
+- `scripts/audio.gd`: plays the soundtrack, weather, noises and voices.
+- `audio/`: the sound files. They are all made by `tools/make_audio.py` from
+  arithmetic alone (no recordings). Change a sound by changing that script
+  and running it again; do not edit the files by hand.
+- `tools/make_audio.py`: makes every sound file. Needs numpy and ffmpeg.
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
 
@@ -76,6 +80,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   looks to that time: no ship's wheel (a steering oar), no wooden casks (clay
   jars), tunics and head cloths, an oil lamp. In the code the steering oar
   still goes by the old name "wheel".
+- Sound files are loaded straight from `audio/` when the game runs, not through
+  Godot's importer, so the tests work on a fresh checkout. Nobody has
+  listened to them in the cloud session: say so, and describe sounds by what
+  was measured, not by how they "sound".
+- The music must not speed up or rise in pitch with danger (the owner found
+  that annoying). Danger is shown by blending in the driving layer.
 - Balance is judged by the ladder in `./run_playtests.sh`: a crew that does
   nothing must sink clearly sooner than one that works but never steers, and
   that one clearly sooner than a crew that does everything.

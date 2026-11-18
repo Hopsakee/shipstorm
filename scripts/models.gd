@@ -171,11 +171,12 @@ static func mast(height: float, stays: Array) -> Node3D:
 	var root := Node3D.new()
 	tube(root, 0.06, 0.11, height, Tuning.WOOD_DARK_COLOR, Vector3(0.0, height * 0.5, 0.0))
 	var yard_height := height * 0.84
-	rod(root, Vector3(-1.9, yard_height + 0.25, 0.0), Vector3(1.9, yard_height - 0.05, 0.0), 0.045, Tuning.WOOD_DARK_COLOR)
+	var half: float = Tuning.SAIL_WIDTH * 0.5
+	rod(root, Vector3(-half - 0.25, yard_height + 0.1, 0.0), Vector3(half + 0.25, yard_height + 0.1, 0.0), 0.05, Tuning.WOOD_DARK_COLOR)
 	# The sail, rolled up along the yard and tied with cords.
-	rod(root, Vector3(-1.7, yard_height + 0.08, 0.0), Vector3(1.7, yard_height - 0.19, 0.0), 0.15, Tuning.SAIL_COLOR)
-	for x in [-1.3, -0.65, 0.0, 0.65, 1.3]:
-		tube(root, 0.16, 0.16, 0.04, Tuning.ROPE_COLOR, Vector3(x, yard_height - 0.055 - x * 0.079, 0.0), Vector3(0.0, 0.0, 85.5))
+	rod(root, Vector3(-half, yard_height - 0.07, 0.0), Vector3(half, yard_height - 0.07, 0.0), 0.13, Tuning.SAIL_COLOR)
+	for i in 6:
+		tube(root, 0.14, 0.14, 0.04, Tuning.ROPE_COLOR, Vector3(lerpf(-half, half, (i + 0.5) / 6.0), yard_height - 0.07, 0.0), Vector3(0.0, 0.0, 90.0))
 	var top := Vector3(0.0, height - 0.05, 0.0)
 	for stay in stays:
 		rod(root, top, stay, 0.015, Tuning.ROPE_COLOR)

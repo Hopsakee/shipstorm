@@ -60,6 +60,12 @@ var _base_amplitude := 0.0       # wave amplitude from the storm level alone
 var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
 var _was_action: Array = []      # whether each sailor held the action button last step
 var _steer_call_clock := 0.0
+var _shake := 0.0                # how hard the camera is shaking right now, in metres
+var _follow: Node3D              # the sea, hills, rain and camera ride along with the ship
+var _bolt: MeshInstance3D        # the lightning bolt
+var _bolt_left := 0.0
+var _spray: CPUParticles3D       # spray where the hull's edge nears the waves
+var _night_sky: Node3D           # stars and moon after the calm
 ## What each sailor did this game, for the scores at the end.
 var stats: Array = []
 var _shout_clock := 0.0
@@ -107,6 +113,9 @@ func _ready() -> void:
 	if sound_enabled:
 		audio = GameAudio.new()
 		add_child(audio)
+	# The boat sets out under sail. When the storm breaks, the sail has to come in.
+	ship.sail_out = 1.0
+	ship.wind_speed = Storm.wind_speed(1)
 	_base_amplitude = Storm.wave_amplitude(1)
 	ship.sea.amplitude = _base_amplitude
 	for i in ship.sailors.size():
@@ -164,6 +173,12 @@ func _play_step(delta: float) -> void:
 			hud.show_banner("Storm level %d. %s" % [level, Tuning.TEXT_WIND_SHIFT])
 		else:
 			hud.show_banner("Storm level %d" % level)
+		_sound("level_drum")
+		if Tuning.SAIL_LOOSE_LEVELS.has(level) and ship.sail_out < Tuning.SAIL_LOOSE_AMOUNT:
+			# A gust tears part of the sail loose again.
+			ship.sail_out = Tuning.SAIL_LOOSE_AMOUNT
+			hud.show_banner(Tuning.TEXT_SAIL_LOOSE)
+	ship.wind_speed = move_toward(ship.wind_speed, Storm.wind_speed(storm_level), delta)
 	# Sets of big waves come at a steady pace, announced a few seconds ahead.
 	if storm_level >= Tuning.BIG_WAVE_FROM_LEVEL:
 		_big_wave_clock += delta * storm_speed
@@ -208,8 +223,7 @@ func _play_step(delta: float) -> void:
 		state = State.SINKING
 		ended_by = "sunk"
 		_state_clock = 0.0
-		if audio != null:
-			audio.play_sunk()
+		_sound("sinking")
 
 
 ## Everything the sailors do in one time step.
@@ -222,6 +236,7 @@ func _crew_step(delta: float) -> void:
 		pushes.append([])
 	var waking := false
 	var steered := false
+	var hauling := 0   # how many sailors are taking in the sail this step
 	var floor_pull: Vector3 = ship.floor_gravity()
 	var idle := {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	# A bot that is already on a job keeps it, so bots do not snatch jobs from each other.
@@ -266,7 +281,10 @@ func _crew_step(delta: float) -> void:
 		for barrel_here in barrels:
 			if barrel_here.in_reach(here) and barrel_here.rope < 1.0:
 				tie_barrel = barrel_here
+		var at_mast: bool = ship.sail_out > 0.0 and state == State.PLAYING \
+			and here.distance_to(Tuning.MAST_SPOT) <= Tuning.SAIL_REACH
 		sailor.bail_clock = minf(sailor.bail_clock + delta, Tuning.BAIL_SCOOP_SECONDS)
+		sailor.work_clock += delta
 		var doing := ""
 		var busy := false   # true when the action button is used for something other than bailing
 		if steering:
@@ -297,6 +315,9 @@ func _crew_step(delta: float) -> void:
 						sailor.slide_velocity = rolling.velocity
 						sailor.flash_activity(Tuning.TEXT_KNOCKED)
 						stats[i]["tumbles"] += 1
+						_say(i, "ouch")
+						_sound("thud")
+						_shake = 0.12
 		if not sailor.is_aboard():
 			holding.append(false)
 			continue   # slid over the side just now
@@ -311,10 +332,25 @@ func _crew_step(delta: float) -> void:
 			busy = true
 			swimmer.overboard_left -= delta * (Tuning.RESCUE_SPEEDUP - 1.0)
 			doing = Tuning.TEXT_RESCUING % Tuning.SAILOR_NAMES[ship.sailors.find(swimmer)]
+		elif controls["action"] and not busy and at_mast:
+			# Hauling the sail in. More hands make lighter work.
+			busy = true
+			hauling += 1
+			doing = Tuning.TEXT_SAIL_HAULING % roundi((1.0 - ship.sail_out) * 100.0)
+			if sailor.work_clock >= 0.9:
+				sailor.work_clock = 0.0
+				_say(i, "heave")
+				_sound("rope", 0.5)
 		elif controls["action"] and not busy and tie_barrel != null:
 			busy = true
 			tie_barrel.tighten(delta)
 			doing = Tuning.TEXT_TYING % roundi(tie_barrel.rope * 100.0)
+			if sailor.work_clock >= 0.6:
+				sailor.work_clock = 0.0
+				_sound("rope", 0.6, 1.2)
+		if controls["action"] and near_leak and sailor.work_clock >= 0.4:
+			sailor.work_clock = 0.0
+			_sound("hammer", 0.7, 0.9 + 0.1 * i)
 		# Bailing: every press of the button is a scoop, so the faster you hit it
 		# the faster the water goes. Holding it down also works, but is the slowest.
 		# A bot scoops at its own steady pace.
@@ -329,8 +365,7 @@ func _crew_step(delta: float) -> void:
 			if scoop > 0.0:
 				sailor.count_scoop(scoop)
 				stats[i]["bailed"] += scoop * 1000.0
-				if audio != null:
-					audio.scoop_plop(sailor.bail_rate())
+				_sound("splash", 0.55, 0.85 + minf(sailor.bail_rate() * 8.0, 0.5))
 			else:
 				sailor.flash_activity(Tuning.TEXT_NO_WATER)
 		if doing == "" and sailor.bail_rate() > 0.0:
@@ -346,6 +381,8 @@ func _crew_step(delta: float) -> void:
 				doing = Tuning.TEXT_HINT_PATCH
 			elif at_wheel:
 				doing = Tuning.TEXT_HINT_WHEEL
+			elif at_mast:
+				doing = Tuning.TEXT_HINT_SAIL
 			elif tie_barrel != null:
 				doing = Tuning.TEXT_HINT_TIE
 			elif near_jesus:
@@ -353,11 +390,11 @@ func _crew_step(delta: float) -> void:
 		sailor.show_activity(doing)
 	_keep_sailors_apart()
 	_wheel_held = steered
+	ship.furl_sail(hauling, delta)
 	for workers in ship.patch_leaks(holding, delta):
 		for worker in workers:
 			stats[worker]["patched"] += 1
-		if audio != null:
-			audio.patched_ding()
+		_sound("patch_done")
 	# With players in the game the bots leave the steering alone, but they do call for it.
 	_steer_call_clock += delta
 	if not all_bots and bots_enabled and not steered and ship.sea.amplitude > 0.0 \
@@ -367,6 +404,7 @@ func _crew_step(delta: float) -> void:
 		for i in count:
 			if not _is_player(i) and ship.sailors[i].is_aboard():
 				ship.sailors[i].shout(Tuning.TEXT_CALL_STEER)
+				_say(i, "steer")
 				break
 	for barrel_i in barrels.size():
 		barrels[barrel_i].step(delta, ship.global_transform.basis, pushes[barrel_i])
@@ -414,6 +452,7 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 	if before == Vector2.ZERO and after.length() > 0.0:
 		sailor.flash_activity(Tuning.TEXT_SLIPPING)
 		stats[ship.sailors.find(sailor)]["tumbles"] += 1
+		_say(ship.sailors.find(sailor), "whoa")
 	if after.length() < Tuning.SLIDE_STOP_SPEED and change.length() == 0.0:
 		after = Vector2.ZERO
 	var goal: Vector2 = sailor.deck_position + after * delta
@@ -423,6 +462,8 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 		if absf(after.x) > Tuning.OVERBOARD_SPEED and state == State.PLAYING:
 			sailor.go_overboard(signf(after.x))
 			stats[ship.sailors.find(sailor)]["tumbles"] += 1
+			_say(ship.sailors.find(sailor), "help")
+			_sound("splash_big")
 			return
 		after.x = 0.0
 	if not is_equal_approx(sailor.deck_position.y, goal.y):
@@ -475,12 +516,26 @@ func _patch_workers(spot: Vector2) -> int:
 	return others
 
 
+## A sailor shouts in his own voice (does nothing when sound is off).
+func _say(index: int, kind: String) -> void:
+	if audio != null:
+		audio.voice(index, kind)
+
+
+## Plays a sound once (does nothing when sound is off).
+func _sound(sound: String, volume := 1.0, pitch := 1.0) -> void:
+	if audio != null:
+		audio.play(sound, volume, pitch)
+
+
 ## The storm begins: the start screen goes away and the clock starts.
 func start_game() -> void:
 	if state == State.READY:
 		state = State.PLAYING
 		hud.hide_start()
 		hud.set_help_visible(true)
+		hud.show_banner(Tuning.TEXT_SAIL_START)
+		_sound("level_drum")
 
 
 ## The scores at the end: one line per sailor, with an award for whoever did
@@ -519,6 +574,9 @@ func _patch_progress(spot: Vector2, delta: float) -> float:
 
 ## What sailor i wants to do this step: from a player's controller or keyboard, or from a bot.
 func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
+	if state == State.READY and not _is_player(index):
+		# Before the storm the bots wait; the start screen is for the players to try things.
+		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	if all_bots or (bots_enabled and not _is_player(index)):
 		return _bots[index].decide(index, ship, barrels, jesus, claims, delta, all_bots)
 	if not _is_player(index):
@@ -580,8 +638,7 @@ func _shout_step(danger: float, delta: float) -> void:
 	var sailor = ship.sailors[_random.randi_range(0, ship.sailors.size() - 1)]
 	var words: Array = Tuning.SHOUTS_HIGH if danger > Tuning.SHOUT_PANIC_FROM else Tuning.SHOUTS_LOW
 	sailor.shout(words[_random.randi_range(0, words.size() - 1)])
-	if audio != null:
-		audio.shout_blip()
+	_say(ship.sailors.find(sailor), "alarm" if danger > Tuning.SHOUT_PANIC_FROM else "call")
 
 
 ## Makes a new leak at a random spot that the sailors can reach.
@@ -594,6 +651,8 @@ func spawn_leak():
 
 ## A set of big waves arrives now.
 func start_big_waves() -> void:
+	_sound("wave_crash", 0.9)
+	_shake = 0.25
 	_big_wave_clock = 0.0
 	_big_wave_warned = false
 	_big_wave_left = Tuning.BIG_WAVE_SECONDS
@@ -619,8 +678,7 @@ func wake_jesus() -> void:
 		leak.queue_free()
 	ship.leaks.clear()
 	hud.show_banner(Tuning.TEXT_CALM_TITLE)
-	if audio != null:
-		audio.play_calm()
+	_sound("calm_chord")
 
 
 func _end(title: String, body: String) -> void:
@@ -699,7 +757,13 @@ func _process(delta: float) -> void:
 		Vector2(-ship.global_transform.basis.z.x, -ship.global_transform.basis.z.z),
 		jesus.mood_text(), details_text())
 	if audio != null:
-		audio.danger = danger
+		var fastest := 0.0
+		for one in barrels:
+			if one.loose:
+				fastest = maxf(fastest, one.velocity.length())
+		audio.set_scene(state == State.READY or ended_by == "calm" or state == State.ENDED,
+			maxf(danger, Storm.strength(storm_level) * 0.7), Storm.strength(storm_level) if state != State.READY else 0.0,
+			fastest, ship.sail_out, ship.leaks.size())
 	_weather_step(delta)
 
 
@@ -724,8 +788,9 @@ func _weather_step(delta: float) -> void:
 		if _lightning_clock >= Tuning.LIGHTNING_EVERY_SECONDS:
 			_lightning_clock = _random.randf_range(0.0, Tuning.LIGHTNING_EVERY_SECONDS * 0.5)
 			_sun.light_energy = Tuning.LIGHTNING_FLASH_ENERGY
-			if audio != null:
-				audio.thunder()
+			_sound("thunder%d" % _random.randi_range(1, 3))
+			_shake = 0.18
+			_show_lightning()
 	_sea_view.show_sea(ship.sea, _storm_look)
 	_environment.fog_density = lerpf(Tuning.FOG_FAIR, Tuning.FOG_STORM, _storm_look)
 	# The camera sits low astern on the start screen and after the calm, and
@@ -733,11 +798,25 @@ func _weather_step(delta: float) -> void:
 	var low_view := state == State.READY or ended_by == "calm"
 	_camera_high = move_toward(_camera_high, 0.0 if low_view else 1.0, delta / Tuning.CAMERA_GLIDE_SECONDS)
 	var ease_in := smoothstep(0.0, 1.0, _camera_high)
-	_camera.look_at_from_position(Tuning.CAMERA_START_POSITION.lerp(Tuning.CAMERA_POSITION, ease_in),
-		Tuning.CAMERA_START_LOOK_AT.lerp(Tuning.CAMERA_LOOK_AT, ease_in))
-	# The steering oar swings with the stick, and its grip lights up while a sailor holds it.
-	_wheel_glow.visible = _wheel_held
-	_wheel.rotation.y = deg_to_rad(ship.steer_input * Tuning.WHEEL_TURN_DEGREES)
+	# The surroundings follow the boat as the wind drives it across the lake.
+	var boat := Vector3(ship.global_position.x, 0.0, ship.global_position.z)
+	_follow.position = _follow.position.lerp(boat, minf(delta * 3.0, 1.0))
+	var grid: float = Tuning.WATER_PLANE_SIZE / Tuning.SEA_MESH_CELLS
+	_sea_view.position = Vector3(snappedf(boat.x, grid), Tuning.WATER_LEVEL, snappedf(boat.z, grid))
+	# A thump (thunder, a big wave, a barrel) shakes the picture for a moment.
+	_shake = move_toward(_shake, 0.0, delta * 0.6)
+	var jolt := Vector3(_random.randf_range(-1.0, 1.0), _random.randf_range(-1.0, 1.0), 0.0) * _shake
+	_camera.look_at_from_position(
+		_follow.position + Tuning.CAMERA_START_POSITION.lerp(Tuning.CAMERA_POSITION, ease_in) + jolt,
+		_follow.position + Tuning.CAMERA_START_LOOK_AT.lerp(Tuning.CAMERA_LOOK_AT, ease_in))
+	# Lightning shows for a blink; stars and moon come out when the storm has been stilled.
+	_bolt_left = maxf(_bolt_left - delta, 0.0)
+	_bolt.visible = _bolt_left > 0.0
+	_night_sky.visible = ended_by == "calm"
+	# Spray flies where the hull's edge comes close to the waves.
+	var margin: float = ship.edge_margin()
+	_spray.emitting = margin < Tuning.SPRAY_FROM_MARGIN and state != State.READY
+	_spray.global_position = ship.global_transform * ship.lowest_edge_point()
 
 
 func _build_world() -> void:
@@ -756,6 +835,10 @@ func _build_world() -> void:
 	_environment.ambient_light_color = Color.WHITE
 	_environment.ambient_light_energy = 0.5
 	_environment.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED
+	_environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	_environment.glow_enabled = true
+	_environment.glow_intensity = 0.25
+	_environment.glow_hdr_threshold = 1.3
 	_environment.fog_enabled = true
 	_environment.fog_light_color = Tuning.SKY_HORIZON_COLOR
 	_environment.fog_density = 0.008
@@ -770,20 +853,24 @@ func _build_world() -> void:
 	_sun.directional_shadow_max_distance = 40.0
 	add_child(_sun)
 
+	# Everything around the boat rides along with it: the sea, the hills, the rain, the camera.
+	_follow = Node3D.new()
+	add_child(_follow)
 	_camera = Camera3D.new()
 	_camera.fov = Tuning.CAMERA_FOV
-	add_child(_camera)
+	_follow.add_child(_camera)
 	_camera.look_at_from_position(Tuning.CAMERA_POSITION, Tuning.CAMERA_LOOK_AT)
 
 	_sea_view = SeaView.new()
 	add_child(_sea_view)
+	_build_sky_extras()
 
 	# The hills around the lake, far off on every side.
 	var hills := 14
 	for i in hills:
 		var angle := TAU * i / hills
 		var far: float = Tuning.HILL_DISTANCE * (1.0 + 0.12 * sin(i * 2.7))
-		Models.hill(self, Vector3(cos(angle) * far, -1.0, sin(angle) * far), 22.0 + 8.0 * sin(i * 1.9),
+		Models.hill(_follow, Vector3(cos(angle) * far, -1.0, sin(angle) * far), 22.0 + 8.0 * sin(i * 1.9),
 			7.0 + 4.0 * cos(i * 3.1), Tuning.HILL_COLORS[i % Tuning.HILL_COLORS.size()])
 
 	# Rain: thin streaks falling over the ship.
@@ -807,7 +894,79 @@ func _build_world() -> void:
 	drop_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	drop_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_rain.material_override = drop_material
-	add_child(_rain)
+	_follow.add_child(_rain)
+
+
+## Looks only: a jagged bolt of lightning striking the water near the boat.
+func _show_lightning() -> void:
+	var strike := _follow.position + Vector3(_random.randf_range(-8.0, 8.0), 0.0, _random.randf_range(-11.0, -4.0))
+	var mesh: ImmediateMesh = _bolt.mesh
+	mesh.clear_surfaces()
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	var x := strike.x
+	for i in 13:
+		var y := 26.0 * (1.0 - i / 12.0)
+		x += _random.randf_range(-0.9, 0.9) if i < 12 else 0.0
+		mesh.surface_add_vertex(Vector3(x - 0.09, y, strike.z))
+		mesh.surface_add_vertex(Vector3(x + 0.09, y, strike.z))
+	mesh.surface_end()
+	_bolt_left = 0.18
+
+
+## Looks only: the lightning bolt, spray at the hull's edge, and the stars
+## and moon of the calm night.
+func _build_sky_extras() -> void:
+	_bolt = MeshInstance3D.new()
+	_bolt.mesh = ImmediateMesh.new()
+	var white := StandardMaterial3D.new()
+	white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	white.albedo_color = Color(1.0, 1.0, 0.9)
+	white.emission_enabled = true
+	white.emission = Color(1.0, 1.0, 0.9)
+	white.emission_energy_multiplier = 4.0
+	white.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_bolt.material_override = white
+	_bolt.visible = false
+	add_child(_bolt)
+
+	_spray = CPUParticles3D.new()
+	_spray.amount = 60
+	_spray.lifetime = 0.7
+	_spray.emitting = false
+	_spray.direction = Vector3.UP
+	_spray.spread = 45.0
+	_spray.initial_velocity_min = 2.0
+	_spray.initial_velocity_max = 4.5
+	_spray.gravity = Vector3(0.0, -Tuning.GRAVITY, 0.0)
+	_spray.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	_spray.emission_box_extents = Vector3(0.3, 0.05, 0.8)
+	var drop := SphereMesh.new()
+	drop.radius = 0.06
+	drop.height = 0.12
+	_spray.mesh = drop
+	var foam := StandardMaterial3D.new()
+	foam.albedo_color = Tuning.FOAM_COLOR
+	_spray.material_override = foam
+	add_child(_spray)
+
+	_night_sky = Node3D.new()
+	_night_sky.visible = false
+	_follow.add_child(_night_sky)
+	var glow := StandardMaterial3D.new()
+	glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow.albedo_color = Color(1.0, 0.97, 0.85)
+	glow.emission_enabled = true
+	glow.emission = Color(1.0, 0.97, 0.85)
+	glow.emission_energy_multiplier = 2.0
+	glow.disable_fog = true
+	for i in 70:
+		var star := Models.ball(_night_sky, _random.randf_range(0.25, 0.6), Color.WHITE,
+			Vector3(_random.randf_range(-150.0, 150.0), _random.randf_range(25.0, 110.0), -160.0))
+		star.material_override = glow
+		star.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var moon := Models.ball(_night_sky, 9.0, Color.WHITE, Vector3(45.0, 60.0, -165.0))
+	moon.material_override = glow
+	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 ## Looks only: the steering oar on the starboard quarter. Its grip lights up
