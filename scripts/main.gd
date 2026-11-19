@@ -228,6 +228,7 @@ func _play_step(delta: float) -> void:
 		ended_by = "sunk"
 		_state_clock = 0.0
 		_sound("sinking")
+		_sound("wave_crash", 0.8)
 
 
 ## Everything the sailors do in one time step.
@@ -353,7 +354,7 @@ func _crew_step(delta: float) -> void:
 			doing = Tuning.TEXT_TYING % roundi(tie_barrel.rope * 100.0)
 			if sailor.work_clock >= 0.6:
 				sailor.work_clock = 0.0
-				_sound("rope", 0.6, 1.2)
+				_sound("creak", 0.45)
 		if controls["action"] and near_leak and sailor.work_clock >= 0.4:
 			sailor.work_clock = 0.0
 			_sound("hammer", 0.7, 0.9 + 0.1 * i)

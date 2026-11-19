@@ -66,10 +66,11 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `tools/fetch_recordings.py`: downloads those recordings from Wikimedia
   Commons (slowly: the site refuses fast downloads) and cuts the pieces.
 - `tools/make_audio.py`: makes the computed sound files. Needs numpy and ffmpeg.
-- `tools/make_voices.py`: makes the sailors' spoken shouts with four voices
-  of the Kokoro speech model (the owner chose this by ear: a quarter faster
-  than normal, slightly higher, and no distortion). Every line a sailor can shout must be in its
-  list, with its pronunciation written out; a test checks that none is missing.
+- `tools/make_voices.py`: makes the sailors' spoken shouts with the Chatterbox
+  speech model, which can act. The owner chose its emotion setting by ear
+  (1.8, panicked). Every line a sailor can shout must be in its list; a test
+  checks that none is missing. `tools/chatterbox_runner.py` drives the model
+  and `tools/voice_refs/` holds one short example clip per sailor.
   Run the three tools in this order: make_audio, fetch_recordings, make_voices.
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
@@ -102,6 +103,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   which has no graphics card and only the simpler drawing mode. Prefer plain
   shapes and standard materials; the first sail used an effect and did not
   show on the owner's desktop.
+- Computed noises sound mechanical to the owner ("like steam engines"); only
+  real recordings were accepted for wind, water, rolling and the like. If no
+  recording can be found for a noise, leave it out rather than compute it.
+  (The computed music and drum were liked and stay.)
+- Bots leave the steering and the sail to real players; for the sail a bot
+  helps once a player has started hauling.
 - The music must not speed up or rise in pitch with danger (the owner found
   that annoying). Danger is shown by blending in the driving layer.
 - Balance is judged by the ladder in `./run_playtests.sh`: a crew that does

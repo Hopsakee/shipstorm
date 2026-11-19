@@ -545,8 +545,8 @@ func _game_tests() -> void:
 	root.add_child(sounds)
 	var missing := []
 	for sound in GameAudio.LOOPS + ["thunder1", "thunder2", "thunder3", "wave_crash", "splash", "splash_big", "hammer",
-			"patch_done", "rope", "creak", "thud", "sinking", "calm_chord", "level_drum"]:
-		if not sounds.has_sound(sound):
+			"patch_done", "creak", "thud", "sinking", "calm_chord", "level_drum"]:
+		if not sounds.has_sound(sound) and not GameAudio.OPTIONAL.has(sound):
 			missing.append(sound)
 	var lines: Array = Tuning.SHOUTS_LOW + Tuning.SHOUTS_HIGH + [Tuning.TEXT_CALL_STEER, Tuning.TEXT_OVERBOARD,
 		Tuning.TEXT_KNOCKED, Tuning.TEXT_SLIPPING, Tuning.TEXT_HEAVE, Tuning.TEXT_SAIL_SHOUT]

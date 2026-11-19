@@ -252,10 +252,6 @@ def weather():
             * (0.7 + 0.3 * np.sin(2 * np.pi * t * (3 + i)))
         crack = shaped_noise(length, 300, 3000, random) * np.exp(-t * 14)
         save("thunder%d" % (i + 1), fade(roll + crack * (0.8 - i * 0.25), 0.002, 0.5))
-    # A big wave breaking over the boat.
-    t = seconds(2.2)
-    crash = shaped_noise(2.2, 150, 4000, random) * np.minimum(t / 0.15, 1) * np.exp(-np.maximum(t - 0.15, 0) * 2.2)
-    save("wave_crash", fade(crash, 0.01, 0.3))
 
 
 # ---------------------------------------------------------------- things on board
@@ -280,43 +276,11 @@ def things():
     place(done, knock(380), 0.0)
     place(done, knock(520), 0.13)
     save("patch_done", done)
-    # A rope pulled tight: a short rising creak.
-    t = seconds(0.5)
-    creak = np.sign(np.sin(2 * np.pi * np.cumsum(60 + 80 * t / 0.5) / RATE)) * shaped_noise(0.5, 500, 2500, random)
-    save("rope", fade(creak * np.minimum(t / 0.05, 1), 0.005, 0.1))
     # The hull timbers groaning as the boat leans.
     t = seconds(1.1)
     groan = np.sin(2 * np.pi * np.cumsum(95 + 25 * np.sin(2 * np.pi * t * 1.3)) / RATE) \
         * (0.5 + 0.5 * np.sign(np.sin(2 * np.pi * 31 * t))) * shaped_noise(1.1, 150, 900, random)
     save("creak", fade(groan, 0.1, 0.3))
-    # A heavy clay jar striking wood or a sailor.
-    t = seconds(0.35)
-    thud = np.sin(2 * np.pi * (110 * t - 60 * t ** 2)) * np.exp(-t * 16) + 0.5 * shaped_noise(0.35, 300, 1500, random) * np.exp(-t * 40)
-    save("thud", fade(thud, 0.001, 0.05))
-    # The jar rolling over the planks (repeats while it rolls).
-    length = 2.0
-    t = seconds(length + 1)
-    rumble = shaped_noise(length + 1, 60, 400, random) * (0.6 + 0.4 * np.sin(2 * np.pi * 9 * t))
-    save("rolling", loopable(rumble), 0.8, ogg=True)
-    # A loose sail cracking in the wind (repeats while the sail is out).
-    length = 3.0
-    snap = np.zeros(int((length + 1) * RATE))
-    for when in np.arange(0, length + 0.8, 0.27):
-        burst = shaped_noise(0.2, 200, 2500, random) * np.exp(-seconds(0.2) * 22)
-        place(snap, burst, when + random.uniform(0, 0.08), random.uniform(0.5, 1.0))
-    save("sail_flap", loopable(snap, 0.5), 0.8, ogg=True)
-    # Water spraying in through a hole (repeats while a leak is open).
-    length = 3.0
-    spray = shaped_noise(length + 1, 1500, 7000, random) * (0.8 + 0.2 * np.sin(2 * np.pi * seconds(length + 1) * 6))
-    save("leak", loopable(spray, 0.5), 0.6, ogg=True)
-    # The boat going down: a long sinking groan and bubbles.
-    t = seconds(3.5)
-    down = np.sin(2 * np.pi * np.cumsum(90 - 18 * t) / RATE) * np.exp(-t * 0.5) * 0.6
-    for _ in range(40):
-        size = random.uniform(300, 900)
-        place(down, np.sin(2 * np.pi * np.cumsum(size + size * 3 * seconds(0.06)) / RATE) * np.exp(-seconds(0.06) * 40),
-              random.uniform(0.3, 3.3), 0.35)
-    save("sinking", fade(down, 0.05, 0.8))
     # The calm: a soft, wide chord that blooms and fades.
     t = seconds(6.0)
     chord = sum(np.sin(2 * np.pi * f * t + i) / (1 + i * 0.3) for i, f in enumerate((146.8, 220.0, 293.7, 370.0, 440.0, 587.3)))
