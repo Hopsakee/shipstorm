@@ -923,6 +923,23 @@ func _game_tests() -> void:
 		await physics_frame
 		bots_took += dt
 	_check("a bot crew has the sail in after %.0f s" % bots_took, game.ship.sail_out == 0.0)
+	game.free()
+	game = _new_game()
+	game.bots_enabled = true
+	await _run_seconds(10.0)
+	_check("with a player in the game the bots leave the sail alone: after 10 s of storm it is still %.0f%% out" % (game.ship.sail_out * 100.0),
+		game.ship.sail_out == 1.0)
+	game._player_hauling = true
+	var helper := 0.0
+	while game.ship.sail_out == 1.0 and helper < 20.0:
+		game._player_hauling = true
+		await physics_frame
+		helper += dt
+	_check("once a player has started hauling, a bot comes to help (it reaches the mast and hauls after %.1f s)" % helper,
+		game.ship.sail_out < 1.0)
+	game.free()
+	game = _new_game(true)
+	await physics_frame
 	game.storm_seconds = (Tuning.SAIL_LOOSE_LEVELS[0] - 1) * Tuning.STORM_STEP_SECONDS - 0.5
 	await _run_seconds(1.0)
 	_check("at storm level %d a gust tears the sail loose again (%.0f%% out)" % [Tuning.SAIL_LOOSE_LEVELS[0], game.ship.sail_out * 100.0],

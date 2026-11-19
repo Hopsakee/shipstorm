@@ -59,6 +59,7 @@ var _big_wave_warned := false
 var _base_amplitude := 0.0       # wave amplitude from the storm level alone
 var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
 var _was_action: Array = []      # whether each sailor held the action button last step
+var _player_hauling := false     # was a player taking in the sail last step? Then a bot may come and help.
 var _steer_call_clock := 1000.0   # seconds since a bot last called for someone to steer
 var _shake := 0.0                # how hard the camera is shaking right now, in metres
 var _follow: Node3D              # the sea, hills, rain and camera ride along with the ship
@@ -240,6 +241,7 @@ func _crew_step(delta: float) -> void:
 	var waking := false
 	var steered := false
 	var hauling := 0   # how many sailors are taking in the sail this step
+	var player_hauls := false
 	var floor_pull: Vector3 = ship.floor_gravity()
 	var idle := {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	# A bot that is already on a job keeps it, so bots do not snatch jobs from each other.
@@ -339,11 +341,12 @@ func _crew_step(delta: float) -> void:
 			# Hauling the sail in. More hands make lighter work.
 			busy = true
 			hauling += 1
+			if _is_player(i):
+				player_hauls = true
 			doing = Tuning.TEXT_SAIL_HAULING % roundi((1.0 - ship.sail_out) * 100.0)
-			if sailor.work_clock >= 0.9:
+			if sailor.work_clock >= Tuning.HEAVE_EVERY_SECONDS:
 				sailor.work_clock = 0.0
 				_say(i, Tuning.TEXT_HEAVE)
-				_sound("rope", 0.5)
 		elif controls["action"] and not busy and tie_barrel != null:
 			busy = true
 			tie_barrel.tighten(delta)
@@ -393,6 +396,7 @@ func _crew_step(delta: float) -> void:
 		sailor.show_activity(doing)
 	_keep_sailors_apart()
 	_wheel_held = steered
+	_player_hauling = player_hauls
 	ship.furl_sail(hauling, delta)
 	for workers in ship.patch_leaks(holding, delta):
 		for worker in workers:
@@ -586,7 +590,8 @@ func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
 		# Before the storm the bots wait; the start screen is for the players to try things.
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	if all_bots or (bots_enabled and not _is_player(index)):
-		return _bots[index].decide(index, ship, barrels, jesus, claims, delta, all_bots)
+		return _bots[index].decide(index, ship, barrels, jesus, claims, delta, all_bots,
+			all_bots or _player_hauling)
 	if not _is_player(index):
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	if idle_seats.has(index):

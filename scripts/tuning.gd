@@ -72,6 +72,7 @@ const SAIL_FURL_SECONDS := 9.0       # how long one sailor needs to take the who
 const SAIL_REACH := 1.1              # m, how close to the mast a sailor must stand to haul on the sail
 const SAIL_LOOSE_LEVELS := [6, 10]   # at these storm levels the wind tears part of the sail loose again
 const SAIL_LOOSE_AMOUNT := 0.6       # how much of the sail comes loose then (1 = all of it)
+const HEAVE_EVERY_SECONDS := 2.2     # a sailor hauling on the sail calls "Heave!" this often
 const BOT_SAIL_FROM := 0.05          # a bot goes to take in the sail when more than this much of it is out
 
 # --- Wind shifts and big waves: what keeps the sailor at the wheel busy ---------------
