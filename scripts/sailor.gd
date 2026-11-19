@@ -14,6 +14,8 @@ signal scooped(volume: float)
 var deck_position := Vector2.ZERO
 ## Seconds since this sailor's last scoop with the bucket.
 var bail_clock := 0.0
+## Seconds since this sailor last made a working noise (a hammer blow, a heave on a rope).
+var work_clock := 0.0
 ## How fast the sailor is sliding over a leaning deck, in m/s (zero = standing firm).
 var slide_velocity := Vector2.ZERO
 ## Seconds left in which a knocked-over sailor cannot do anything.

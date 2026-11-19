@@ -57,7 +57,19 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/main.gd`: the game itself: rules, controls, weather, endings.
 - `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
 - `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
-- `scripts/audio.gd`: music and sound, made by the program itself.
+- `scripts/audio.gd`: plays the soundtrack, weather, noises and voices.
+- `audio/`: the sound files. Most are made by `tools/make_audio.py` from
+  arithmetic alone. Rain, waves, wind, thunder, splashes, knocking and the
+  creak are then replaced by pieces of public-domain recordings by
+  `tools/fetch_recordings.py`; `audio/SOURCES.md` lists them. To rebuild, run
+  the first script and then the second. Do not edit the files by hand.
+- `tools/fetch_recordings.py`: downloads those recordings from Wikimedia
+  Commons (slowly: the site refuses fast downloads) and cuts the pieces.
+- `tools/make_audio.py`: makes the computed sound files. Needs numpy and ffmpeg.
+- `tools/make_voices.py`: makes the sailors' spoken shouts with four
+  public-domain computer voices. Every line a sailor can shout must be in its
+  list, with its pronunciation written out; a test checks that none is missing.
+  Run the three tools in this order: make_audio, fetch_recordings, make_voices.
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
 
@@ -76,6 +88,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   looks to that time: no ship's wheel (a steering oar), no wooden casks (clay
   jars), tunics and head cloths, an oil lamp. In the code the steering oar
   still goes by the old name "wheel".
+- Sound files are loaded straight from `audio/` when the game runs, not through
+  Godot's importer, so the tests work on a fresh checkout. Nobody has
+  listened to them in the cloud session: say so, and describe sounds by what
+  was measured, not by how they "sound".
+- The music must not speed up or rise in pitch with danger (the owner found
+  that annoying). Danger is shown by blending in the driving layer.
 - Balance is judged by the ladder in `./run_playtests.sh`: a crew that does
   nothing must sink clearly sooner than one that works but never steers, and
   that one clearly sooner than a crew that does everything.

@@ -8,7 +8,8 @@ const Tuning = preload("res://scripts/tuning.gd")
 const Compass = preload("res://scripts/compass.gd")
 
 const HELP_TEXT := "Walk: stick, or arrows / WASD\n" \
-	+ "Patch, steer, tie a jar, pull in a mate: hold A, or Space\n" \
+	+ "Take in the sail, patch, steer, tie a jar,\n" \
+	+ "pull in a mate: hold A, or Space\n" \
 	+ "Bail: hit A or Space, the faster the better\n" \
 	+ "Wake Jesus: hold Y, or Enter, next to him\n" \
 	+ "Tab: next sailor    H: this help    F1: numbers\n" \

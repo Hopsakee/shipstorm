@@ -18,7 +18,7 @@ var _waited := 0.0
 ## What this bot was busy with last step, so the others leave it alone:
 ## the leak, barrel or shipmate it was working on, or "wheel". Null when it holds nothing.
 func held_job():
-	if job == "wheel":
+	if job == "wheel" or job == "sail":
 		return job
 	if job == "leak" or job == "barrel" or job == "tie" or job == "rescue":
 		return _job_key
@@ -67,6 +67,13 @@ func decide(index: int, ship, barrels: Array, jesus, claims: Dictionary, delta: 
 			best_score = score
 			best_job = "leak"
 			best_key = leak
+	# Taking in the sail comes before nearly everything: a loose sail in a storm wrecks the ship.
+	if ship.sail_out > Tuning.BOT_SAIL_FROM and claims.get("sail", index) == index:
+		var score := 125.0 + (30.0 if job == "sail" else 0.0)
+		if score > best_score:
+			best_score = score
+			best_job = "sail"
+			best_key = null
 	var off_course := absf(rad_to_deg(ship.heading_error()))
 	var keep_wheel := job == "wheel" and off_course > Tuning.BOT_STEER_UNTIL_DEGREES
 	if may_steer and claims.get("wheel", index) == index \
@@ -135,6 +142,9 @@ func decide(index: int, ship, barrels: Array, jesus, claims: Dictionary, delta: 
 			result["move"] = _towards(here, behind, 0.1) * speed
 		else:
 			result["move"] = to_home.normalized() * speed
+	elif job == "sail":
+		result["move"] = _towards(here, Tuning.MAST_SPOT, Tuning.SAIL_REACH * 0.8) * speed
+		result["action"] = here.distance_to(Tuning.MAST_SPOT) <= Tuning.SAIL_REACH
 	elif job == "tie":
 		result["move"] = _towards(here, best_key.deck_position, Tuning.BARREL_TIE_REACH * 0.8) * speed
 		result["action"] = best_key.in_reach(here)

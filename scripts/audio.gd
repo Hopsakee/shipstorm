@@ -1,133 +1,123 @@
 extends Node
-## Sound, made by the program itself (no sound files): a simple tune whose
-## tempo speeds up as the danger rises, a blip when a sailor shouts, and a
-## gentle chord when the storm is calmed. Game feel, not physics.
+## Sound. All sound files live in the folder audio/ and are made by
+## tools/make_audio.py. This script plays them: a soundtrack in three layers
+## that are blended by how dangerous things are (same tune and tempo
+## throughout, so nothing speeds up), wind, rain and waves that grow with
+## the storm, the noises of things on board, and a voice for each sailor.
+## Game feel, not physics.
 
 const Tuning = preload("res://scripts/tuning.gd")
 
-const SAMPLE_RATE := 22050
-## The tune: steps of a minor scale above the base note, one per half beat (-1 = rest).
-const TUNE := [0, 3, 7, 3, 5, 3, 0, -1, 0, 3, 7, 10, 7, 5, 3, -1]
-const BASE_NOTE_HZ := 220.0
+const FOLDER := "res://audio/"
+const LOOPS := ["music_calm", "music_storm", "music_storm_high", "wind", "rain", "waves",
+	"rolling", "sail_flap", "leak"]
 
-var danger := 0.0
-var playing := true
-var _players: Array = []
-var _next_player := 0
-var _note: AudioStreamWAV
-var _drum: AudioStreamWAV
-var _rumble: AudioStreamWAV
-var _clock := 0.0
-var _step := 0
+var _loops := {}       # name -> player of a sound that repeats
+var _sounds := {}      # name -> sound that plays once
+var _pool: Array = []
+var _next := 0
+var _voices: Array = []   # one player per sailor, so a sailor never talks over himself
+var _levels := {}      # name -> how loud each repeating sound should be, 0..1
 
 
 func _ready() -> void:
-	_note = _make_tone(BASE_NOTE_HZ, 0.35, 6.0)
-	_drum = _make_tone(70.0, 0.2, 14.0)
-	_rumble = _make_noise(1.6, 2.5)
-	for i in 6:
+	for loop_name in LOOPS:
+		var stream := AudioStreamOggVorbis.load_from_file(FOLDER + loop_name + ".ogg")
+		if stream == null:
+			continue
+		stream.loop = true
+		var player := AudioStreamPlayer.new()
+		player.stream = stream
+		player.volume_db = -80.0
+		add_child(player)
+		player.play()
+		_loops[loop_name] = player
+		_levels[loop_name] = 0.0
+	for i in 10:
 		var player := AudioStreamPlayer.new()
 		add_child(player)
-		_players.append(player)
+		_pool.append(player)
+	for i in Tuning.SAILOR_COUNT:
+		var player := AudioStreamPlayer.new()
+		add_child(player)
+		_voices.append(player)
 
 
-## Seconds between two notes of the tune at a danger level (0 = calm, 1 = sinking).
-static func note_seconds(danger_level: float) -> float:
-	var bpm := lerpf(Tuning.MUSIC_BPM_CALM, Tuning.MUSIC_BPM_PANIC, clampf(danger_level, 0.0, 1.0))
-	return 60.0 / bpm / 2.0
+## How loud each layer of the soundtrack is (0..1). `calm` is true on the
+## start screen and after the storm has been stilled. `tension` runs from 0
+## (nothing wrong) to 1 (about to sink).
+static func music_levels(calm: bool, tension: float) -> Dictionary:
+	if calm:
+		return {"music_calm": 1.0, "music_storm": 0.0, "music_storm_high": 0.0}
+	var high := smoothstep(Tuning.MUSIC_HIGH_FROM, Tuning.MUSIC_HIGH_FULL, tension)
+	return {"music_calm": 0.0, "music_storm": 1.0 - 0.3 * high, "music_storm_high": high}
+
+
+## Called every frame with the state of the game.
+## storm: 0 (fair) to 1 (full storm). rolling: speed of the fastest loose jar.
+## sail: how much loose sail is flapping, 0..1. leaks: how many are open.
+func set_scene(calm: bool, tension: float, storm: float, rolling: float, sail: float, leaks: int) -> void:
+	var music := music_levels(calm, tension)
+	for layer in music:
+		_levels[layer] = music[layer] * Tuning.MUSIC_VOLUME
+	_levels["wind"] = 0.0 if calm else lerpf(0.15, 1.0, storm)
+	_levels["waves"] = lerpf(0.35, 1.0, 0.0 if calm else storm)
+	_levels["rain"] = 0.0 if calm else smoothstep(0.15, 0.5, storm)
+	_levels["rolling"] = clampf(rolling / 2.0, 0.0, 1.0)
+	_levels["sail_flap"] = 0.0 if calm else sail * lerpf(0.3, 1.0, storm)
+	_levels["leak"] = clampf(leaks / 4.0, 0.0, 1.0) * 0.6
 
 
 func _process(delta: float) -> void:
-	if not playing:
+	# Every repeating sound glides to its wanted loudness, so nothing jumps.
+	for loop_name in _loops:
+		var player: AudioStreamPlayer = _loops[loop_name]
+		var now := db_to_linear(player.volume_db)
+		var wanted: float = _levels.get(loop_name, 0.0)
+		player.volume_db = linear_to_db(maxf(move_toward(now, wanted, delta * 0.6), 0.0001))
+
+
+## Plays a sound once. `pitch` above 1 makes it higher and shorter.
+func play(sound: String, volume := 1.0, pitch := 1.0) -> void:
+	var stream = _load(sound)
+	if stream == null:
 		return
-	_clock += delta
-	if _clock < note_seconds(danger):
-		return
-	_clock = 0.0
-	var semitones: int = TUNE[_step % TUNE.size()]
-	if semitones >= 0:
-		_play(_note, pow(2.0, semitones / 12.0), -14.0)
-	if _step % 2 == 0:
-		_play(_drum, 1.0, -8.0)
-	_step += 1
-
-
-## A short high blip for a shout.
-func shout_blip() -> void:
-	_play(_note, 3.0, -10.0)
-
-
-## A low plop for a scoop of water thrown overboard.
-## The faster the sailor bails (cubic metres per second), the higher the plop.
-func scoop_plop(rate := 0.0) -> void:
-	_play(_drum, 2.5 + rate * 40.0, -6.0)
-
-
-## A bright double note when a leak is patched.
-func patched_ding() -> void:
-	_play(_note, 2.0, -8.0)
-	_play(_note, 2.52, -8.0)
-
-
-## A roll of thunder after a lightning flash.
-func thunder() -> void:
-	_play(_rumble, 1.0, -4.0)
-
-
-## The storm is calmed: the tune stops and a soft chord sounds.
-func play_calm() -> void:
-	playing = false
-	for semitones in [0, 4, 7, 12]:
-		_play(_note, pow(2.0, semitones / 12.0) * 0.5, -12.0)
-
-
-## A low falling note for the sinking ending.
-func play_sunk() -> void:
-	playing = false
-	_play(_note, 0.25, -8.0)
-
-
-func _play(stream: AudioStreamWAV, pitch: float, volume_db: float) -> void:
-	var player: AudioStreamPlayer = _players[_next_player]
-	_next_player = (_next_player + 1) % _players.size()
+	var player: AudioStreamPlayer = _pool[_next]
+	_next = (_next + 1) % _pool.size()
 	player.stream = stream
 	player.pitch_scale = pitch
-	player.volume_db = volume_db
+	player.volume_db = linear_to_db(maxf(volume, 0.0001))
 	player.play()
 
 
-## Builds a short fading tone as sound data.
-func _make_tone(frequency: float, seconds: float, fade: float) -> AudioStreamWAV:
-	var count := int(SAMPLE_RATE * seconds)
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	for i in count:
-		var t := float(i) / SAMPLE_RATE
-		var value := sin(TAU * frequency * t) * exp(-fade * t)
-		data.encode_s16(i * 2, int(clampf(value, -1.0, 1.0) * 30000.0))
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = SAMPLE_RATE
-	stream.stereo = false
-	stream.data = data
-	return stream
+## The file name of a spoken line: its letters in lower case, words joined by _.
+## "We're sinking!" becomes "we_re_sinking".
+static func line_name(text: String) -> String:
+	var plain := ""
+	for letter in text.to_lower():
+		plain += letter if letter >= "a" and letter <= "z" else " "
+	return "_".join(plain.split(" ", false))
 
 
-## Builds a fading low rumble out of smoothed random noise, as sound data.
-func _make_noise(seconds: float, fade: float) -> AudioStreamWAV:
-	var count := int(SAMPLE_RATE * seconds)
-	var data := PackedByteArray()
-	data.resize(count * 2)
-	var generator := RandomNumberGenerator.new()
-	generator.seed = 1
-	var smooth := 0.0
-	for i in count:
-		var t := float(i) / SAMPLE_RATE
-		smooth = lerpf(smooth, generator.randf_range(-1.0, 1.0), 0.04)
-		data.encode_s16(i * 2, int(clampf(smooth * 6.0 * exp(-fade * t), -1.0, 1.0) * 30000.0))
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = SAMPLE_RATE
-	stream.stereo = false
-	stream.data = data
-	return stream
+## A sailor shouts a line in his own voice. `text` is what he shouts, as it
+## appears above his head, for example "Bail!".
+func voice(sailor: int, text: String) -> void:
+	var stream = _load("voice%d_%s" % [sailor % Tuning.SAILOR_COUNT + 1, line_name(text)])
+	if stream == null:
+		return
+	var player: AudioStreamPlayer = _voices[sailor % _voices.size()]
+	player.stream = stream
+	player.volume_db = linear_to_db(Tuning.VOICE_VOLUME)
+	player.play()
+
+
+## Has the game got this sound? (Used by the tests.)
+func has_sound(sound: String) -> bool:
+	return _loops.has(sound) or _load(sound) != null
+
+
+func _load(sound: String):
+	if not _sounds.has(sound):
+		var path := FOLDER + sound + ".wav"
+		_sounds[sound] = AudioStreamWAV.load_from_file(path) if FileAccess.file_exists(path) else null
+	return _sounds[sound]

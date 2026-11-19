@@ -120,6 +120,13 @@ static func jet_height(head: float) -> float:
 	return maxf(head, 0.0)
 
 
+## Law: the drag equation. A sheet held in a wind is pushed with a force
+## F = 1/2 * rho * C * A * v^2, along the wind. rho is the density of air,
+## C the drag coefficient, A the area and v the wind speed.
+static func wind_force(air_density: float, drag: float, area: float, wind_speed: float) -> float:
+	return 0.5 * air_density * drag * area * wind_speed * wind_speed
+
+
 ## Law: Newton's second law, a = F / m.
 static func acceleration(force: Vector2, mass: float) -> Vector2:
 	return force / mass
