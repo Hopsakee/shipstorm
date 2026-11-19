@@ -5,7 +5,8 @@ No recordings and no samples are used: wind, rain and waves are shaped
 noise, thunder is a rumble of low noise, the instruments of the soundtrack
 are simple models of a plucked string, a frame drum, a reed flute and bowed
 strings, and the sailors' voices are wordless cartoon shouts built from the
-overtones of a human voice. Run it from the repository folder:
+overtones of a human voice (those shouts are no longer used: the sailors
+now speak, see tools/make_voices.py). Run it from the repository folder:
 
     python3 tools/make_audio.py
 
@@ -384,5 +385,6 @@ if __name__ == "__main__":
     soundtrack()
     weather()
     things()
-    voices()
+    # The sailors' voices are spoken lines made by tools/make_voices.py. The wordless
+    # shouts built by voices() above are no longer used.
     print("wrote", len(os.listdir(OUT)), "files to", OUT)

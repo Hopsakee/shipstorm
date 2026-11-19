@@ -8,7 +8,8 @@ Needs Godot 4.7.2 stable (Linux).
 - Start the game: `godot --path .` (or open the project in Godot and press F5)
 - Run the tests: `./run_tests.sh`
 - Let bots play whole games and report: `./run_playtests.sh 3`
-- Make all sound files again: `python3 tools/make_audio.py` (needs numpy and ffmpeg)
+- Make all sound files again: `python3 tools/make_audio.py`, then `python3 tools/fetch_recordings.py`,
+  then `python3 tools/make_voices.py` (need numpy, ffmpeg, onnxruntime and internet access)
 
 ## Controls
 

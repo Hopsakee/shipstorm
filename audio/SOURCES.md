@@ -13,3 +13,16 @@ domain or CC0, so they may be used freely; the makers are named here out of cour
 | splash.wav, splash_big.wav | [Bathtub water splashes.ogg](https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg) | gradha | Public domain |
 | hammer.wav, patch_done.wav | [Knocking on wood or door.ogg](https://commons.wikimedia.org/wiki/File:Knocking_on_wood_or_door.ogg) | stephan | Public domain |
 | creak.wav | [Creaky wooden casket.ogg](https://commons.wikimedia.org/wiki/File:Creaky_wooden_casket.ogg) | stephan | Public domain |
+
+## Voices
+
+The sailors' shouts and the words of Jesus are spoken by computer voices from the Piper
+collection (https://huggingface.co/rhasspy/piper-voices), made by `tools/make_voices.py`.
+The four voices used were trained on public-domain or CC0 recordings.
+
+| Sailor | Voice | Licence of its recordings |
+|---|---|---|
+| Red | en_US-joe-medium | CC0 |
+| Green, and Jesus | en_US-norman-medium | Public domain (LibriVox) |
+| Yellow | en_US-bryce-medium | Public domain |
+| Purple | en_US-john-medium | Public domain (LibriVox) |

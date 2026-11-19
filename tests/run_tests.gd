@@ -548,11 +548,17 @@ func _game_tests() -> void:
 			"patch_done", "rope", "creak", "thud", "sinking", "calm_chord", "level_drum"]:
 		if not sounds.has_sound(sound):
 			missing.append(sound)
+	var lines: Array = Tuning.SHOUTS_LOW + Tuning.SHOUTS_HIGH + [Tuning.TEXT_CALL_STEER, Tuning.TEXT_OVERBOARD,
+		Tuning.TEXT_KNOCKED, Tuning.TEXT_SLIPPING, Tuning.TEXT_HEAVE, Tuning.TEXT_SAIL_SHOUT]
 	for who in 4:
-		for kind in ["call", "alarm", "help", "ouch", "whoa", "steer", "heave"]:
-			if not sounds.has_sound("voice%d_%s" % [who + 1, kind]):
-				missing.append("voice%d_%s" % [who + 1, kind])
-	_check("all %d sound files are there and load (missing: %s)" % [GameAudio.LOOPS.size() + 14 + 28, str(missing)], missing.is_empty())
+		for line in lines:
+			if not sounds.has_sound("voice%d_%s" % [who + 1, GameAudio.line_name(line)]):
+				missing.append("voice%d: %s" % [who + 1, line])
+	if not sounds.has_sound("voice_peace"):
+		missing.append("voice_peace")
+	_check("every line a sailor can shout has a spoken version in each of the four voices (%d lines x 4), and Jesus has his" % lines.size(),
+		missing.is_empty() and GameAudio.line_name("We're sinking!") == "we_re_sinking")
+	_check("all sound files are there and load (missing: %s)" % str(missing), missing.is_empty())
 	sounds.free()
 	var sleeper = Jesus.new()
 	sleeper.setup()

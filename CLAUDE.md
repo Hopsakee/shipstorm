@@ -65,7 +65,11 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   the first script and then the second. Do not edit the files by hand.
 - `tools/fetch_recordings.py`: downloads those recordings from Wikimedia
   Commons (slowly: the site refuses fast downloads) and cuts the pieces.
-- `tools/make_audio.py`: makes every sound file. Needs numpy and ffmpeg.
+- `tools/make_audio.py`: makes the computed sound files. Needs numpy and ffmpeg.
+- `tools/make_voices.py`: makes the sailors' spoken shouts with four
+  public-domain computer voices. Every line a sailor can shout must be in its
+  list, with its pronunciation written out; a test checks that none is missing.
+  Run the three tools in this order: make_audio, fetch_recordings, make_voices.
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
 

@@ -90,10 +90,19 @@ func play(sound: String, volume := 1.0, pitch := 1.0) -> void:
 	player.play()
 
 
-## A sailor shouts in his own voice. `kind` is the sort of shout:
-## call, alarm, help, ouch, whoa, steer or heave.
-func voice(sailor: int, kind: String) -> void:
-	var stream = _load("voice%d_%s" % [sailor % Tuning.SAILOR_COUNT + 1, kind])
+## The file name of a spoken line: its letters in lower case, words joined by _.
+## "We're sinking!" becomes "we_re_sinking".
+static func line_name(text: String) -> String:
+	var plain := ""
+	for letter in text.to_lower():
+		plain += letter if letter >= "a" and letter <= "z" else " "
+	return "_".join(plain.split(" ", false))
+
+
+## A sailor shouts a line in his own voice. `text` is what he shouts, as it
+## appears above his head, for example "Bail!".
+func voice(sailor: int, text: String) -> void:
+	var stream = _load("voice%d_%s" % [sailor % Tuning.SAILOR_COUNT + 1, line_name(text)])
 	if stream == null:
 		return
 	var player: AudioStreamPlayer = _voices[sailor % _voices.size()]

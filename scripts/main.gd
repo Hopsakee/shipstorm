@@ -178,6 +178,9 @@ func _play_step(delta: float) -> void:
 			# A gust tears part of the sail loose again.
 			ship.sail_out = Tuning.SAIL_LOOSE_AMOUNT
 			hud.show_banner(Tuning.TEXT_SAIL_LOOSE)
+			var lookout := _random.randi_range(0, ship.sailors.size() - 1)
+			ship.sailors[lookout].shout(Tuning.TEXT_SAIL_SHOUT)
+			_say(lookout, Tuning.TEXT_SAIL_SHOUT)
 	ship.wind_speed = move_toward(ship.wind_speed, Storm.wind_speed(storm_level), delta)
 	# Sets of big waves come at a steady pace, announced a few seconds ahead.
 	if storm_level >= Tuning.BIG_WAVE_FROM_LEVEL:
@@ -315,7 +318,7 @@ func _crew_step(delta: float) -> void:
 						sailor.slide_velocity = rolling.velocity
 						sailor.flash_activity(Tuning.TEXT_KNOCKED)
 						stats[i]["tumbles"] += 1
-						_say(i, "ouch")
+						_say(i, Tuning.TEXT_KNOCKED)
 						_sound("thud")
 						_shake = 0.12
 		if not sailor.is_aboard():
@@ -339,7 +342,7 @@ func _crew_step(delta: float) -> void:
 			doing = Tuning.TEXT_SAIL_HAULING % roundi((1.0 - ship.sail_out) * 100.0)
 			if sailor.work_clock >= 0.9:
 				sailor.work_clock = 0.0
-				_say(i, "heave")
+				_say(i, Tuning.TEXT_HEAVE)
 				_sound("rope", 0.5)
 		elif controls["action"] and not busy and tie_barrel != null:
 			busy = true
@@ -404,7 +407,7 @@ func _crew_step(delta: float) -> void:
 		for i in count:
 			if not _is_player(i) and ship.sailors[i].is_aboard():
 				ship.sailors[i].shout(Tuning.TEXT_CALL_STEER)
-				_say(i, "steer")
+				_say(i, Tuning.TEXT_CALL_STEER)
 				break
 	for barrel_i in barrels.size():
 		barrels[barrel_i].step(delta, ship.global_transform.basis, pushes[barrel_i])
@@ -452,7 +455,7 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 	if before == Vector2.ZERO and after.length() > 0.0:
 		sailor.flash_activity(Tuning.TEXT_SLIPPING)
 		stats[ship.sailors.find(sailor)]["tumbles"] += 1
-		_say(ship.sailors.find(sailor), "whoa")
+		_say(ship.sailors.find(sailor), Tuning.TEXT_SLIPPING)
 	if after.length() < Tuning.SLIDE_STOP_SPEED and change.length() == 0.0:
 		after = Vector2.ZERO
 	var goal: Vector2 = sailor.deck_position + after * delta
@@ -462,7 +465,7 @@ func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
 		if absf(after.x) > Tuning.OVERBOARD_SPEED and state == State.PLAYING:
 			sailor.go_overboard(signf(after.x))
 			stats[ship.sailors.find(sailor)]["tumbles"] += 1
-			_say(ship.sailors.find(sailor), "help")
+			_say(ship.sailors.find(sailor), Tuning.TEXT_OVERBOARD)
 			_sound("splash_big")
 			return
 		after.x = 0.0
@@ -516,10 +519,10 @@ func _patch_workers(spot: Vector2) -> int:
 	return others
 
 
-## A sailor shouts in his own voice (does nothing when sound is off).
-func _say(index: int, kind: String) -> void:
+## A sailor shouts a line in his own voice (does nothing when sound is off).
+func _say(index: int, text: String) -> void:
 	if audio != null:
-		audio.voice(index, kind)
+		audio.voice(index, text)
 
 
 ## Plays a sound once (does nothing when sound is off).
@@ -637,8 +640,9 @@ func _shout_step(danger: float, delta: float) -> void:
 	_shout_clock = 0.0
 	var sailor = ship.sailors[_random.randi_range(0, ship.sailors.size() - 1)]
 	var words: Array = Tuning.SHOUTS_HIGH if danger > Tuning.SHOUT_PANIC_FROM else Tuning.SHOUTS_LOW
-	sailor.shout(words[_random.randi_range(0, words.size() - 1)])
-	_say(ship.sailors.find(sailor), "alarm" if danger > Tuning.SHOUT_PANIC_FROM else "call")
+	var line: String = words[_random.randi_range(0, words.size() - 1)]
+	sailor.shout(line)
+	_say(ship.sailors.find(sailor), line)
 
 
 ## Makes a new leak at a random spot that the sailors can reach.
@@ -679,6 +683,7 @@ func wake_jesus() -> void:
 	ship.leaks.clear()
 	hud.show_banner(Tuning.TEXT_CALM_TITLE)
 	_sound("calm_chord")
+	_sound("voice_peace", Tuning.VOICE_VOLUME)
 
 
 func _end(title: String, body: String) -> void:
