@@ -14,6 +14,8 @@ requires naming its maker, which this list does.
 | splash.wav, splash_big.wav | [Bathtub water splashes.ogg](https://commons.wikimedia.org/wiki/File:Bathtub_water_splashes.ogg) | gradha | Public domain |
 | hammer.wav, patch_done.wav, thud.wav | [Knocking on wood or door.ogg](https://commons.wikimedia.org/wiki/File:Knocking_on_wood_or_door.ogg) | stephan | Public domain |
 | leak.ogg | [Faucet water into sink.ogg](https://commons.wikimedia.org/wiki/File:Faucet_water_into_sink.ogg) | stephan | Public domain |
+| rolling.ogg | [WWS Woodenbarrel.ogg](https://commons.wikimedia.org/wiki/File:WWS_Woodenbarrel.ogg) | Work With Sounds / La Fonderie | CC BY 4.0 |
+| sinking.wav | [Water bubbles chortling.ogg](https://commons.wikimedia.org/wiki/File:Water_bubbles_chortling.ogg) | stephan | Public domain |
 | creak.wav | [Creaky wooden casket.ogg](https://commons.wikimedia.org/wiki/File:Creaky_wooden_casket.ogg) | stephan | Public domain |
 
 ## Voices
