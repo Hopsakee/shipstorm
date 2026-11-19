@@ -59,7 +59,7 @@ var _big_wave_warned := false
 var _base_amplitude := 0.0       # wave amplitude from the storm level alone
 var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
 var _was_action: Array = []      # whether each sailor held the action button last step
-var _steer_call_clock := 0.0
+var _steer_call_clock := 1000.0   # seconds since a bot last called for someone to steer
 var _shake := 0.0                # how hard the camera is shaking right now, in metres
 var _follow: Node3D              # the sea, hills, rain and camera ride along with the ship
 var _bolt: MeshInstance3D        # the lightning bolt
@@ -399,7 +399,12 @@ func _crew_step(delta: float) -> void:
 			stats[worker]["patched"] += 1
 		_sound("patch_done")
 	# With players in the game the bots leave the steering alone, but they do call for it.
-	_steer_call_clock += delta
+	# (Once at the moment the ship goes off course, then only every so often: the
+	# owner found the constant calling annoying.)
+	if absf(rad_to_deg(ship.heading_error())) <= Tuning.BOT_STEER_FROM_DEGREES or steered:
+		_steer_call_clock = Tuning.BOT_CALL_STEER_SECONDS   # back on course: the next time it goes wrong, call at once
+	else:
+		_steer_call_clock += delta
 	if not all_bots and bots_enabled and not steered and ship.sea.amplitude > 0.0 \
 			and absf(rad_to_deg(ship.heading_error())) > Tuning.BOT_STEER_FROM_DEGREES \
 			and _steer_call_clock >= Tuning.BOT_CALL_STEER_SECONDS and state == State.PLAYING:

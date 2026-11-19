@@ -16,13 +16,14 @@ domain or CC0, so they may be used freely; the makers are named here out of cour
 
 ## Voices
 
-The sailors' shouts and the words of Jesus are spoken by computer voices from the Piper
-collection (https://huggingface.co/rhasspy/piper-voices), made by `tools/make_voices.py`.
-The four voices used were trained on public-domain or CC0 recordings.
+The sailors' shouts and the words of Jesus are spoken by the Kokoro speech model
+(https://huggingface.co/hexgrad/Kokoro-82M), which is free to use under the Apache 2.0
+licence, and made by `tools/make_voices.py`.
 
-| Sailor | Voice | Licence of its recordings |
-|---|---|---|
-| Red | en_US-joe-medium | CC0 |
-| Green, and Jesus | en_US-norman-medium | Public domain (LibriVox) |
-| Yellow | en_US-bryce-medium | Public domain |
-| Purple | en_US-john-medium | Public domain (LibriVox) |
+| Who | Kokoro voice |
+|---|---|
+| Red | am_adam |
+| Green | am_onyx |
+| Yellow | am_puck |
+| Purple | bm_george |
+| Jesus | bm_george, spoken slowly |

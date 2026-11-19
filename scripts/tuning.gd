@@ -63,6 +63,7 @@ const SINK_END_SECONDS := 4.0        # how long the sinking is shown before the 
 const AIR_DENSITY := 1.2             # kg/m^3
 const SAIL_AREA := 14.0 # m^2 of sail when it is fully out
 const SAIL_WIDTH := 4.2              # m, how wide the sail is; its height follows from its area
+const SAIL_BELLY := 0.5               # m, looks only: how far the sail bellies out in the middle
 const SAIL_DRAG := 1.2               # how hard a loose sail catches the wind (drag coefficient of a flat sheet)
 const SAIL_CENTER_HEIGHT := 2.6 # m above the foot of the mast: where the wind's push on the sail acts
 const WIND_SPEED_START := 3.0        # m/s of wind at storm level 1
@@ -153,7 +154,7 @@ const BOT_STEER_UNTIL_DEGREES := 3.0 # and lets go of the wheel when the bow is 
 const BOT_STEER_GAIN := 3.0          # how hard a bot pushes the wheel per radian the bow is off
 const BOT_STEER_EASING := 2.0        # how much a bot eases off while the ship is already swinging round
 const BOT_BAIL_SCOOPS_PER_SECOND := 2.0   # a bot bails at this steady pace (a lazy bot at half of it)
-const BOT_CALL_STEER_SECONDS := 4.0  # how often a bot calls for someone to steer when the ship is off course
+const BOT_CALL_STEER_SECONDS := 20.0 # a bot calls for someone to steer at most this often while the ship is off course
 const BOT_BAIL_FROM_DEPTH := 0.03    # m of water at the deepest spot before a bot starts bailing
 
 # --- Sailors ------------------------------------------------------------------
