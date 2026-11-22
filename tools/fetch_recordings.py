@@ -10,6 +10,8 @@ splashes. Sources and licences are listed in audio/SOURCES.md.
 
     python3 tools/fetch_recordings.py
 
+With --no-download it only uses recordings fetched on an earlier run.
+
 Needs numpy, ffmpeg and access to upload.wikimedia.org.
 """
 import os
@@ -32,27 +34,41 @@ SOURCES = {  # name: (path on Commons, title, author, licence)
     "bath": ("8/83/Bathtub_water_splashes.ogg", "Bathtub water splashes.ogg", "gradha", "Public domain"),
     "knock": ("1/1c/Knocking_on_wood_or_door.ogg", "Knocking on wood or door.ogg", "stephan", "Public domain"),
     "casket": ("e/ec/Creaky_wooden_casket.ogg", "Creaky wooden casket.ogg", "stephan", "Public domain"),
+    "tap": ("1/19/Faucet_water_into_sink.ogg", "Faucet water into sink.ogg", "stephan", "Public domain"),
+    "barrel": ("c/c6/WWS_Woodenbarrel.ogg", "WWS Woodenbarrel.ogg", "Work With Sounds / La Fonderie", "CC BY 4.0"),
+    "bubbles": ("4/4b/Water_bubbles_chortling.ogg", "Water bubbles chortling.ogg", "stephan", "Public domain"),
 }
-USED_FOR = {"rain": "rain.ogg", "storm": "thunder1.wav, thunder2.wav, thunder3.wav", "shore": "waves.ogg",
-            "gale": "wind.ogg", "bath": "splash.wav, splash_big.wav", "knock": "hammer.wav, patch_done.wav",
-            "casket": "creak.wav"}
+USED_FOR = {"rain": "rain.ogg", "storm": "thunder1.wav, thunder2.wav, thunder3.wav", "shore": "waves.ogg, wave_crash.wav",
+            "gale": "wind.ogg", "bath": "splash.wav, splash_big.wav", "knock": "hammer.wav, patch_done.wav, thud.wav",
+            "casket": "creak.wav", "tap": "leak.ogg", "barrel": "rolling.ogg", "bubbles": "sinking.wav"}
 
 
 def fetch(name, folder):
     """Returns the recording as numbers, or None when it could not be downloaded
     (the server only allows a few downloads at a time; run the script again later)."""
     path = os.path.join(folder, name + ".src")
+    if not os.path.exists(path) and "--no-download" in sys.argv:
+        return None   # only use what has been downloaded before
     if not os.path.exists(path):
-        time.sleep(10)   # ask politely: one file at a time, with a pause
-        try:
-            request = urllib.request.Request(BASE + SOURCES[name][0], headers={"User-Agent": AGENT})
-            with urllib.request.urlopen(request, timeout=180) as reply:
-                data = reply.read()
-            with open(path, "wb") as f:
-                f.write(data)
-        except Exception as problem:
-            print("  could not get", name, "now (%s); keeping the computed sound" % problem)
+        # Ask politely: one file at a time, with pauses. The site often refuses the
+        # original file but hands out its own mp3 copy, so both are tried, twice.
+        place = SOURCES[name][0]
+        addresses = [BASE + place, BASE + "transcoded/" + place + "/" + place.split("/")[-1] + ".mp3"]
+        data = None
+        for address in addresses + addresses:
+            time.sleep(20)
+            try:
+                request = urllib.request.Request(address, headers={"User-Agent": AGENT})
+                with urllib.request.urlopen(request, timeout=180) as reply:
+                    data = reply.read()
+                break
+            except Exception as problem:
+                print("  ", name, "refused for now (%s)" % problem)
+        if data is None:
+            print("  could not get", name, "now; keeping the sound that is there")
             return None
+        with open(path, "wb") as f:
+            f.write(data)
     raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(RATE), "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768
@@ -117,6 +133,8 @@ def main():
     if shore is not None:
         # Without the deepest rumble, which is wind on the microphone rather than water.
         save("waves", loopable(steadiest(band(shore, 120, 12000), 16.0), 1.5), 0.8, ogg=True)
+        # A big wave breaking: the loudest moment of the same recording.
+        save("wave_crash", fade(loudest_moments(band(shore, 120, 12000), 1, 0.3, 2.2, 1.0)[0], 0.05, 0.8))
         used.append("shore")
     gale = fetch("gale", folder)
     if gale is not None:
@@ -141,21 +159,43 @@ def main():
         knocks = loudest_moments(knock, 2, 0.01, 0.18, 0.3)
         save("hammer", fade(knocks[0], 0.001, 0.05))
         save("patch_done", fade(np.concatenate([knocks[0], np.zeros(int(0.05 * RATE)), knocks[1]]), 0.001, 0.05))
+        # A heavy jar hitting wood or a sailor: the same knock played slower, which makes it deeper.
+        slow = np.interp(np.linspace(0, len(knocks[0]) - 1, int(len(knocks[0]) * 1.9)), np.arange(len(knocks[0])), knocks[0])
+        save("thud", fade(slow, 0.001, 0.08))
         used.append("knock")
+    tap = fetch("tap", folder)
+    if tap is not None:
+        save("leak", loopable(steadiest(band(tap, 200, 12000), 5.0), 0.7), 0.6, ogg=True)
+        used.append("tap")
+    barrel = fetch("barrel", folder)
+    if barrel is not None:
+        save("rolling", loopable(steadiest(barrel, 4.0), 0.6), 0.8, ogg=True)
+        used.append("barrel")
+    bubbles = fetch("bubbles", folder)
+    if bubbles is not None:
+        save("sinking", fade(steadiest(bubbles, 4.0), 0.1, 1.5))
+        used.append("bubbles")
     casket = fetch("casket", folder)
     if casket is not None:
         save("creak", fade(casket, 0.01, 0.1))
         used.append("casket")
-    with open(os.path.join(OUT, "SOURCES.md"), "w") as f:
+    # Keep the part about the voices, which tools/make_voices.py writes.
+    sources = os.path.join(OUT, "SOURCES.md")
+    voices = ""
+    if os.path.exists(sources) and "\n## Voices" in open(sources, encoding="utf-8").read():
+        voices = "\n## Voices" + open(sources, encoding="utf-8").read().split("\n## Voices")[1]
+    with open(sources, "w", encoding="utf-8") as f:
         f.write("# Where the sounds come from\n\n"
                 "Most sounds are made by `tools/make_audio.py` from arithmetic alone. These are cut from\n"
                 "recordings on Wikimedia Commons by `tools/fetch_recordings.py`. All are in the public\n"
-                "domain or CC0, so they may be used freely; the makers are named here out of courtesy.\n\n"
+                "domain or CC0 and may be used freely, except where the licence says CC BY: that one\n"
+                "requires naming its maker, which this list does.\n\n"
                 "| Used for | Recording on Wikimedia Commons | By | Licence |\n|---|---|---|---|\n")
         for name in used:
             _, title, author, licence = SOURCES[name]
             f.write("| %s | [%s](https://commons.wikimedia.org/wiki/File:%s) | %s | %s |\n" % (
                 USED_FOR[name], title, title.replace(" ", "_"), author, licence))
+        f.write(voices)
     print("recordings used:", ", ".join(used) or "none")
 
 

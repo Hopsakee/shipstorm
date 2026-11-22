@@ -10,7 +10,11 @@ const Tuning = preload("res://scripts/tuning.gd")
 
 const FOLDER := "res://audio/"
 const LOOPS := ["music_calm", "music_storm", "music_storm_high", "wind", "rain", "waves",
-	"rolling", "sail_flap", "leak"]
+	"rolling", "leak"]
+
+## Sounds the game can do without: they are real recordings that may not have
+## been fetched yet. (Computed stand-ins sounded like machinery and were dropped.)
+const OPTIONAL := ["rolling", "sinking"]
 
 var _loops := {}       # name -> player of a sound that repeats
 var _sounds := {}      # name -> sound that plays once
@@ -22,6 +26,8 @@ var _levels := {}      # name -> how loud each repeating sound should be, 0..1
 
 func _ready() -> void:
 	for loop_name in LOOPS:
+		if not FileAccess.file_exists(FOLDER + loop_name + ".ogg"):
+			continue   # a recording that could not be fetched: the game goes without
 		var stream := AudioStreamOggVorbis.load_from_file(FOLDER + loop_name + ".ogg")
 		if stream == null:
 			continue
@@ -64,7 +70,6 @@ func set_scene(calm: bool, tension: float, storm: float, rolling: float, sail: f
 	_levels["waves"] = lerpf(0.35, 1.0, 0.0 if calm else storm)
 	_levels["rain"] = 0.0 if calm else smoothstep(0.15, 0.5, storm)
 	_levels["rolling"] = clampf(rolling / 2.0, 0.0, 1.0)
-	_levels["sail_flap"] = 0.0 if calm else sail * lerpf(0.3, 1.0, storm)
 	_levels["leak"] = clampf(leaks / 4.0, 0.0, 1.0) * 0.6
 
 

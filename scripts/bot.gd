@@ -27,12 +27,13 @@ func held_job():
 
 ## Decides what this sailor does this step. `claims` lists jobs already
 ## taken by other bots; the bot adds its own. `may_steer` is false when a
-## real player is in the game: the steering is the players' job. Returns:
+## real player is in the game: the steering is the players' job. `may_sail`
+## is false until a player has started taking in the sail. Returns:
 ## move = direction to walk in the ship's own directions (length 0..1),
 ## action = hold the action button, wake = hold the wake button,
 ## steer = how far to push the steering oar (-1..1).
 func decide(index: int, ship, barrels: Array, jesus, claims: Dictionary, delta: float,
-		may_steer := true) -> Dictionary:
+		may_steer := true, may_sail := true) -> Dictionary:
 	var me = ship.sailors[index]
 	var here: Vector2 = me.deck_position
 	var result := {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
@@ -68,7 +69,9 @@ func decide(index: int, ship, barrels: Array, jesus, claims: Dictionary, delta: 
 			best_job = "leak"
 			best_key = leak
 	# Taking in the sail comes before nearly everything: a loose sail in a storm wrecks the ship.
-	if ship.sail_out > Tuning.BOT_SAIL_FROM and claims.get("sail", index) == index:
+	# With a real player in the game the sail is the players' job: a bot only comes to
+	# help once a player has started hauling (`may_sail`).
+	if may_sail and ship.sail_out > Tuning.BOT_SAIL_FROM and claims.get("sail", index) == index:
 		var score := 125.0 + (30.0 if job == "sail" else 0.0)
 		if score > best_score:
 			best_score = score

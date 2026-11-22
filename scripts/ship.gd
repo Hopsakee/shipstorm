@@ -63,26 +63,7 @@ var _surface_height := 0.0             # height of the inside water surface abov
 var _surface_normal := Vector3.UP      # "straight up" as seen from the ship
 var _surface_mesh := ImmediateMesh.new()
 var _sail_pivot: Node3D                # looks: the sail hangs from here
-var _sail_material: ShaderMaterial
-
-## Looks only: the sail billows and snaps more the harder it blows.
-const SAIL_SHADER := "
-shader_type spatial;
-render_mode cull_disabled;
-uniform vec4 color : source_color = vec4(0.86, 0.8, 0.66, 1.0);
-uniform float wind = 0.2;
-void vertex() {
-	float hang = 0.5 - UV.y;
-	float free = 1.0 - UV.y;
-	VERTEX.z += sin(UV.x * 3.14159) * (0.25 + 0.5 * wind) * (0.3 + UV.y)
-		+ sin(UV.y * 9.0 + TIME * (4.0 + 14.0 * wind) + UV.x * 5.0) * 0.12 * wind * UV.y + hang * 0.0 + free * 0.0;
-}
-void fragment() {
-	float seam = step(0.94, fract(UV.x * 5.0));
-	ALBEDO = color.rgb * (1.0 - 0.18 * seam);
-	ROUGHNESS = 0.95;
-}
-"
+var _sail_sway := 0.0                  # looks: the clock that makes the sail swing
 
 
 func _init() -> void:
@@ -537,9 +518,13 @@ func _add_crossing(points: PackedVector3Array, a: Vector3, b: Vector3) -> void:
 
 
 func _process(_delta: float) -> void:
+	# The sail is drawn as far out as the physics says it is, and swings and
+	# flaps harder the stronger the wind.
+	var blow := clampf(wind_speed / 25.0, 0.0, 1.0)
+	_sail_sway += _delta * (2.0 + 9.0 * blow)
 	_sail_pivot.visible = sail_out > 0.01
-	_sail_pivot.scale.y = maxf(sail_out, 0.01)
-	_sail_material.set_shader_parameter("wind", clampf(wind_speed / 25.0, 0.0, 1.0))
+	_sail_pivot.scale = Vector3(1.0, maxf(sail_out, 0.01), 1.0 + 0.5 * blow + 0.25 * blow * sin(_sail_sway * 1.7))
+	_sail_pivot.rotation.x = (0.06 + 0.2 * blow) * sin(_sail_sway)
 	_surface_mesh.clear_surfaces()
 	var outline := water_surface_outline()
 	if outline.size() < 3:
@@ -658,21 +643,36 @@ func _build_hull_model() -> void:
 	_sail_pivot = Node3D.new()
 	_sail_pivot.position = foot + Vector3(0.0, Tuning.MAST_HEIGHT * 0.84 - 0.1, 0.08)
 	add_child(_sail_pivot)
-	var cloth := MeshInstance3D.new()
-	var sheet := PlaneMesh.new()
-	sheet.size = Vector2(Tuning.SAIL_WIDTH, Tuning.SAIL_AREA / Tuning.SAIL_WIDTH)
-	sheet.subdivide_width = 10
-	sheet.subdivide_depth = 10
-	sheet.orientation = PlaneMesh.FACE_Z
-	cloth.mesh = sheet
-	cloth.position.y = -sheet.size.y * 0.5
-	var cloth_shader := Shader.new()
-	cloth_shader.code = SAIL_SHADER
-	_sail_material = ShaderMaterial.new()
-	_sail_material.shader = cloth_shader
-	_sail_material.set_shader_parameter("color", Tuning.SAIL_COLOR)
-	cloth.material_override = _sail_material
-	_sail_pivot.add_child(cloth)
+	# The cloth is an ordinary shape made of flat panels, bellied out by the wind
+	# and with a darker seam between the panels. Nothing fancy: it must show on
+	# every graphics card.
+	var sail_height: float = Tuning.SAIL_AREA / Tuning.SAIL_WIDTH
+	var panels := 8
+	var rows := 6
+	var cloth := [SurfaceTool.new(), SurfaceTool.new()]
+	for tool in cloth:
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for column in panels:
+		for row in rows:
+			var corners := []
+			for corner in [[0, 0], [1, 0], [1, 1], [0, 1]]:
+				var across: float = float(column + corner[0]) / panels
+				var down: float = float(row + corner[1]) / rows
+				# Belly: deepest in the middle of the sail, none along the yard.
+				var belly: float = sin(across * PI) * sin(down * PI * 0.5) * Tuning.SAIL_BELLY
+				corners.append(Vector3((across - 0.5) * Tuning.SAIL_WIDTH, -down * sail_height, belly))
+			_add_quad(cloth[column % 2], corners[0], corners[1], corners[2], corners[3])
+	var cloth_shades := [Tuning.SAIL_COLOR, Tuning.SAIL_COLOR.darkened(0.12)]
+	for i in 2:
+		cloth[i].generate_normals()
+		var panel := MeshInstance3D.new()
+		panel.mesh = cloth[i].commit()
+		var cloth_material := StandardMaterial3D.new()
+		cloth_material.albedo_color = cloth_shades[i]
+		cloth_material.roughness = 0.95
+		cloth_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		panel.material_override = cloth_material
+		_sail_pivot.add_child(panel)
 	# Fishing gear stowed along the sides, out of the way of the sailors' feet.
 	var gear_x := half_beam - 0.2
 	var gear := [[Models.net_heap(), Vector3(-gear_x, 0.0, 1.2)], [Models.fish_basket(), Vector3(gear_x, 0.0, -0.2)],

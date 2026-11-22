@@ -59,7 +59,8 @@ var _big_wave_warned := false
 var _base_amplitude := 0.0       # wave amplitude from the storm level alone
 var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
 var _was_action: Array = []      # whether each sailor held the action button last step
-var _steer_call_clock := 0.0
+var _player_hauling := false     # was a player taking in the sail last step? Then a bot may come and help.
+var _steer_call_clock := 1000.0   # seconds since a bot last called for someone to steer
 var _shake := 0.0                # how hard the camera is shaking right now, in metres
 var _follow: Node3D              # the sea, hills, rain and camera ride along with the ship
 var _bolt: MeshInstance3D        # the lightning bolt
@@ -227,6 +228,7 @@ func _play_step(delta: float) -> void:
 		ended_by = "sunk"
 		_state_clock = 0.0
 		_sound("sinking")
+		_sound("wave_crash", 0.8)
 
 
 ## Everything the sailors do in one time step.
@@ -240,6 +242,7 @@ func _crew_step(delta: float) -> void:
 	var waking := false
 	var steered := false
 	var hauling := 0   # how many sailors are taking in the sail this step
+	var player_hauls := false
 	var floor_pull: Vector3 = ship.floor_gravity()
 	var idle := {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	# A bot that is already on a job keeps it, so bots do not snatch jobs from each other.
@@ -339,18 +342,19 @@ func _crew_step(delta: float) -> void:
 			# Hauling the sail in. More hands make lighter work.
 			busy = true
 			hauling += 1
+			if _is_player(i):
+				player_hauls = true
 			doing = Tuning.TEXT_SAIL_HAULING % roundi((1.0 - ship.sail_out) * 100.0)
-			if sailor.work_clock >= 0.9:
+			if sailor.work_clock >= Tuning.HEAVE_EVERY_SECONDS:
 				sailor.work_clock = 0.0
 				_say(i, Tuning.TEXT_HEAVE)
-				_sound("rope", 0.5)
 		elif controls["action"] and not busy and tie_barrel != null:
 			busy = true
 			tie_barrel.tighten(delta)
 			doing = Tuning.TEXT_TYING % roundi(tie_barrel.rope * 100.0)
 			if sailor.work_clock >= 0.6:
 				sailor.work_clock = 0.0
-				_sound("rope", 0.6, 1.2)
+				_sound("creak", 0.45)
 		if controls["action"] and near_leak and sailor.work_clock >= 0.4:
 			sailor.work_clock = 0.0
 			_sound("hammer", 0.7, 0.9 + 0.1 * i)
@@ -393,13 +397,19 @@ func _crew_step(delta: float) -> void:
 		sailor.show_activity(doing)
 	_keep_sailors_apart()
 	_wheel_held = steered
+	_player_hauling = player_hauls
 	ship.furl_sail(hauling, delta)
 	for workers in ship.patch_leaks(holding, delta):
 		for worker in workers:
 			stats[worker]["patched"] += 1
 		_sound("patch_done")
 	# With players in the game the bots leave the steering alone, but they do call for it.
-	_steer_call_clock += delta
+	# (Once at the moment the ship goes off course, then only every so often: the
+	# owner found the constant calling annoying.)
+	if absf(rad_to_deg(ship.heading_error())) <= Tuning.BOT_STEER_FROM_DEGREES or steered:
+		_steer_call_clock = Tuning.BOT_CALL_STEER_SECONDS   # back on course: the next time it goes wrong, call at once
+	else:
+		_steer_call_clock += delta
 	if not all_bots and bots_enabled and not steered and ship.sea.amplitude > 0.0 \
 			and absf(rad_to_deg(ship.heading_error())) > Tuning.BOT_STEER_FROM_DEGREES \
 			and _steer_call_clock >= Tuning.BOT_CALL_STEER_SECONDS and state == State.PLAYING:
@@ -581,7 +591,8 @@ func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
 		# Before the storm the bots wait; the start screen is for the players to try things.
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	if all_bots or (bots_enabled and not _is_player(index)):
-		return _bots[index].decide(index, ship, barrels, jesus, claims, delta, all_bots)
+		return _bots[index].decide(index, ship, barrels, jesus, claims, delta, all_bots,
+			all_bots or _player_hauling)
 	if not _is_player(index):
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	if idle_seats.has(index):
