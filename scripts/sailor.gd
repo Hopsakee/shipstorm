@@ -24,6 +24,9 @@ var knocked_left := 0.0
 var overboard_left := 0.0
 ## Which side the sailor went over: +1 = starboard, -1 = port.
 var overboard_side := 1.0
+## The handle of the steering oar while this sailor holds it (null = not steering).
+## Looks only: the figure then faces the handle and reaches for it with both hands.
+var helm: Node3D = null
 var _scoops: Array = []   # the scoops of the last second: [seconds ago, cubic metres]
 var _marker: MeshInstance3D
 var _model: Node3D
@@ -214,6 +217,11 @@ func _process(delta: float) -> void:
 func _animate(delta: float) -> void:
 	_step_clock += delta * 11.0 * _walking
 	_dip = maxf(_dip - delta * 5.0, 0.0)
+	var steering := helm != null and is_aboard() and is_inside_tree() and helm.is_inside_tree()
+	if steering:
+		var toward: Vector3 = get_parent().to_local(helm.global_position) - position
+		if Vector2(toward.x, toward.z).length() > 0.05:
+			_facing = atan2(-toward.x, -toward.z)
 	_model.rotation.y = lerp_angle(_model.rotation.y, _facing, minf(delta * 12.0, 1.0))
 	var lying := knocked_left > 0.0 and is_aboard()
 	var sliding := slide_velocity.length() > 0.3
@@ -222,3 +230,24 @@ func _animate(delta: float) -> void:
 	_model.rotation.z = sin(_step_clock) * 0.13 * _walking
 	_model.position.y = absf(sin(_step_clock)) * 0.07 * _walking + (0.2 if lying else 0.0)
 	_walking = move_toward(_walking, 0.0, delta * 6.0)
+	_reach_for_helm(steering)
+
+
+## Looks only: while steering, both arms reach out to the oar's handle, one
+## hand on each side of it; otherwise they hang at the sides.
+func _reach_for_helm(steering: bool) -> void:
+	for side in [-1.0, 1.0]:
+		var shoulder: Node3D = _model.get_node("LeftShoulder" if side < 0.0 else "RightShoulder")
+		if not steering:
+			shoulder.rotation = Models.arm_rest_rotation(side)
+			continue
+		var across: Vector3 = _model.global_basis.x.normalized()
+		var hand: Vector3 = helm.global_position + across * side * Tuning.HELM_HAND_APART * 0.5
+		var toward: Vector3 = hand - shoulder.global_position
+		if toward.length() < 0.01:
+			continue
+		# Point the arm (which hangs along the shoulder's -y) at the hand's spot.
+		var up: Vector3 = _model.global_basis.y.normalized()
+		if absf(toward.normalized().dot(up)) > 0.99:
+			up = _model.global_basis.z.normalized()
+		shoulder.global_basis = Basis.looking_at(toward, up) * Basis(Vector3.RIGHT, PI * 0.5)

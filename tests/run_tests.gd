@@ -16,11 +16,14 @@ const Hud = preload("res://scripts/hud.gd")
 const GameAudio = preload("res://scripts/audio.gd")
 const Main_script = preload("res://scripts/main.gd")
 const Main = preload("res://scenes/main.tscn")
+const InsideWaterView = preload("res://scripts/inside_water_view.gd")
+const Models = preload("res://scripts/models.gd")
 
 const SETTLE_SECONDS := 240.0    # every case may run this long; it stops as soon as the ship lies still
 const STILL_SPEED := 1e-5        # m/s and rad/s: below this the ship counts as lying still
 const MASS_TOLERANCE_KG := 0.05
 const ANGLE_TOLERANCE_DEG := 0.001
+const CREW_FLOAT_TOLERANCE := 0.01   # a ship riding on waves pushes aside its own weight on average, within this share
 
 var _failures := 0
 var _side := 0.0   # how far off-centre "on one side" is: as far as a sailor can walk
@@ -98,6 +101,7 @@ func _run() -> void:
 	ship.free()
 
 	print("\nTEST 6: the game scene starts, and the switch key cycles through the four sailors")
+	Main_script.remembered_crew = 0
 	var main = _new_game()
 	await physics_frame
 	_check("the scene has a ship with 4 sailors, %d barrels and Jesus" % Tuning.BARREL_HOMES.size(), main.ship.sailors.size() == 4
@@ -181,6 +185,9 @@ func _run() -> void:
 	await _wave_tests()
 	await _barrel_tests()
 	await _game_tests()
+	await _crew_tests()
+	await _fish_tests()
+	await _look_tests()
 
 	print("\n%s" % ("ALL TESTS PASSED" if _failures == 0 else "%d TEST(S) FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
@@ -549,7 +556,7 @@ func _game_tests() -> void:
 		if not sounds.has_sound(sound) and not GameAudio.OPTIONAL.has(sound):
 			missing.append(sound)
 	var lines: Array = Tuning.SHOUTS_LOW + Tuning.SHOUTS_HIGH + [Tuning.TEXT_CALL_STEER, Tuning.TEXT_OVERBOARD,
-		Tuning.TEXT_KNOCKED, Tuning.TEXT_SLIPPING, Tuning.TEXT_HEAVE, Tuning.TEXT_SAIL_SHOUT]
+		Tuning.TEXT_KNOCKED, Tuning.TEXT_SLIPPING, Tuning.TEXT_SAIL_SHOUT]
 	for who in 4:
 		for line in lines:
 			if not sounds.has_sound("voice%d_%s" % [who + 1, GameAudio.line_name(line)]):
@@ -977,6 +984,279 @@ func _game_tests() -> void:
 		before_set * 2.0, during_set * 2.0, game.ship.sea.amplitude * 2.0],
 		during_set > before_set + Tuning.BIG_WAVE_EXTRA * 0.9 and game.ship.sea.amplitude < before_set + 0.05)
 	game.free()
+
+
+## A game that begins on the start screen, as for real players.
+func _new_start_screen():
+	var game = Main.instantiate()
+	game.sound_enabled = false
+	game.random_seed = 7
+	root.add_child(game)
+	return game
+
+
+func _crew_tests() -> void:
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	print("\nTEST 35: the players choose how many disciples are in the boat, and how many the computer plays")
+	Main_script.remembered_crew = 0
+	var game = _new_start_screen()
+	await physics_frame
+	_check("nothing chosen, no controller: %d disciples, %d played by the computer, as before" % [game.crew_size, game.bot_count],
+		game.crew_size == 4 and game.bot_count == 3 and game.ship.sailors.size() == 4)
+	var sizes := []
+	var masses := []
+	for crew in [1, 2, 3, 4]:
+		game.choose_crew(crew, 0)
+		await physics_frame
+		sizes.append(game.ship.sailors.size())
+		masses.append(game.ship.total_mass() - game.ship.cargo_mass())
+	_check("choosing 1, 2, 3, 4 puts %s sailors in the boat; hull and crew then weigh %s kg" % [str(sizes), str(masses)],
+		sizes == [1, 2, 3, 4] and is_equal_approx(masses[0], Tuning.HULL_MASS + Tuning.SAILOR_MASS)
+		and is_equal_approx(masses[3], Tuning.HULL_MASS + 4 * Tuning.SAILOR_MASS))
+	game.choose_crew(4, 2)
+	print("  start screen says:\n    " + game.hud.crew_text().replace("\n", "\n    "))
+	_check("4 disciples with 2 bots: Red and Green are players, Yellow and Purple the computer",
+		game._is_player(0) and game._is_player(1) and not game._is_player(2) and not game._is_player(3)
+		and game.hud.crew_text().contains("Red, Green") and game.hud.crew_text().contains("Yellow, Purple"))
+	var cards := []
+	for seat in 4:
+		cards.append(game.hud.seat_card_text(seat))
+	_check("the seat cards on the start screen say %s" % ", ".join(cards),
+		cards == ["Red: Player", "Green: Player", "Yellow: Computer", "Purple: Computer"])
+	game.choose_crew(2, 1)
+	_check("with 2 disciples, 1 of them the computer, the cards say %s and %s; the other two seats are empty" % [
+		game.hud.seat_card_text(0), game.hud.seat_card_text(1)],
+		game.hud.seat_card_text(0) == "Red: Player" and game.hud.seat_card_text(1) == "Green: Computer"
+		and game.hud.seat_card_text(2) == "Yellow: " + Tuning.TEXT_ROLE_EMPTY
+		and game.hud.seat_card_text(3) == "Purple: " + Tuning.TEXT_ROLE_EMPTY)
+	_check("on the start screen a word in [brackets] is drawn as a key cap: \"Hold [Space]\" gives %s" % str(Hud.key_pieces("Hold [Space]")),
+		Hud.key_pieces("Hold [Space]") == [["Hold", false], ["Space", true]]
+		and Hud.key_pieces("[B] change") == [["B", true], ["change", false]])
+	game.choose_crew(3, 7)
+	_check("there is always at least one player: asking for 7 bots among 3 disciples gives %d" % game.bot_count,
+		game.bot_count == 2 and game.player_count() == 1)
+	game.choose_crew(9, 0)
+	_check("never more than 4 disciples (asked for 9, got %d)" % game.crew_size, game.crew_size == 4)
+	game.choose_crew(4, 2)
+	game.start_game()
+	game.ship.sail_out = 0.0
+	var leak = game.spawn_leak()
+	await physics_frame   # the solid mast first nudges the sailor who starts next to it
+	var starts := []
+	for sailor in game.ship.sailors:
+		starts.append(sailor.deck_position)
+	var patch_wait := 0.0
+	while game.ship.leaks.has(leak) and patch_wait < 30.0:
+		await physics_frame
+		patch_wait += dt
+	_check("2 players and 2 bots, a leak appears: the players' sailors stand still, a bot patches it after %.1f s" % patch_wait,
+		not game.ship.leaks.has(leak) and game.ship.sailors[0].deck_position == starts[0]
+		and game.ship.sailors[1].deck_position == starts[1]
+		and game.stats[2]["patched"] + game.stats[3]["patched"] == 1)
+	game.choose_crew(1, 0)
+	_check("once the storm has begun the crew can no longer be changed (still %d)" % game.crew_size, game.crew_size == 4)
+	game.free()
+	game = _new_start_screen()
+	await physics_frame
+	_check("\"play again\" keeps the choice: %d disciples, %d bots" % [game.crew_size, game.bot_count],
+		game.crew_size == 4 and game.bot_count == 2)
+	game.choose_crew(2, 0)
+	game.start_game()
+	game.ship.sail_out = 0.0
+	leak = game.spawn_leak()
+	await _run_seconds(6.0)
+	var seen := []
+	for i in 3:
+		seen.append(game.keyboard_sailor + 1)
+		game.switch_keyboard_sailor()
+	_check("2 players, no bots: nobody patches the leak by themselves, and the switch key goes %s" % str(seen),
+		game.ship.leaks.has(leak) and seen == [1, 2, 1])
+	game.free()
+	Main_script.remembered_crew = 0
+
+	var alone = Main.instantiate()
+	alone.sound_enabled = false
+	alone.skip_intro = true
+	alone.random_seed = 7
+	alone.crew_size = 1
+	alone.bot_count = 0
+	root.add_child(alone)
+	alone.ship.sail_out = 0.0
+	# The ship rides up and down on the waves and a first leak lets water in, so
+	# compare the averages of weight and pushed-aside water over the same while.
+	var pushed_aside := 0.0
+	var weighed := 0.0
+	var steps := int(12.0 / dt)
+	for step in steps:
+		await physics_frame
+		pushed_aside += alone.ship.displaced_water_mass / steps
+		weighed += alone.ship.total_mass() / steps
+	var full = _new_game()
+	_check("alone in the boat: 1 sailor; over 12 s the ship weighs %.0f kg on average and pushes aside %.0f kg of water (Archimedes)" % [
+		weighed, pushed_aside], alone.ship.sailors.size() == 1
+		and absf(pushed_aside - weighed) < CREW_FLOAT_TOLERANCE * weighed)
+	_check("the lighter boat can take more water before it sinks: %.0f litres alone, %.0f with four" % [
+		alone.ship.sink_volume() * 1000.0, full.ship.sink_volume() * 1000.0],
+		is_equal_approx(alone.ship.sink_volume() - full.ship.sink_volume(), 3 * Tuning.SAILOR_MASS / Tuning.WATER_DENSITY))
+	_check("the score at the end has one line: '%s'" % alone.score_text(), alone.score_text().count("\n") == 0)
+	alone.free()
+	full.free()
+	_check("a smaller crew gets fewer leaks: at storm level 4 a new leak every %.0f s for four, %.0f s for two, %.0f s for one" % [
+		Storm.leak_interval(4, 4), Storm.leak_interval(4, 2), Storm.leak_interval(4, 1)],
+		is_equal_approx(Storm.leak_interval(4, 4), Storm.leak_interval(4)) and is_equal_approx(Storm.leak_interval(4, 2), 2.0 * Storm.leak_interval(4))
+		and is_equal_approx(Storm.leak_interval(4, 1), 4.0 * Storm.leak_interval(4)))
+
+
+func _fish_tests() -> void:
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	print("\nTEST 36: a great fish comes when the ship goes down, and only then")
+	var game = _new_game()
+	await _run_seconds(1.0)
+	_check("no great fish while the ship is afloat", game.great_fish == null)
+	game.wake_jesus()
+	await _run_seconds(Tuning.CALM_SECONDS + 1.0)
+	_check("no great fish in the calm ending", game.great_fish == null and game.ended_by == "calm")
+	game.free()
+	game = _new_game()
+	await physics_frame
+	game.ship.add_water(game.ship.sink_volume() * 1.05)
+	var waited := 0.0
+	while game.great_fish == null and waited < 60.0:
+		await physics_frame
+		waited += dt
+	_check("the fish appears at the moment the ship counts as sunk", game.great_fish != null and game.ended_by == "sunk")
+	var fish = game.great_fish
+	var start_height: float = fish.height()
+	var bow: Vector3 = game.ship.global_transform * Vector3(0.0, 0.0, -Tuning.HULL_LENGTH * 0.5)
+	var stern: Vector3 = game.ship.global_transform * Vector3(0.0, 0.0, Tuning.HULL_LENGTH * 0.5)
+	var starts_ahead: bool = fish.global_position.distance_to(bow) < fish.global_position.distance_to(stern)
+	_check("it starts %.1f m under the water, ahead of the bow, mouth shut" % -start_height,
+		start_height < -5.0 and starts_ahead and fish.mouth_open() == 0.0)
+	await _run_seconds(Tuning.GREAT_FISH_RISE_SECONDS)
+	_check("after %.1f s it is at the surface (%.1f m above the water) with its mouth wide open, and the ship is still in sight" % [
+		Tuning.GREAT_FISH_RISE_SECONDS, fish.height()], fish.height() > 0.0 and fish.mouth_open() > 0.95 and game.ship.visible)
+	await _run_seconds(Tuning.GREAT_FISH_GULP_SECONDS + 0.1)
+	var apart: float = Vector2(fish.global_position.x - game.ship.global_position.x,
+		fish.global_position.z - game.ship.global_position.z).length()
+	_check("after another %.1f s its mouth has closed around the ship (%.1f m from the middle of the ship) and the ship is gone from sight" % [
+		Tuning.GREAT_FISH_GULP_SECONDS, apart], fish.has_swallowed() and fish.mouth_open() < 0.05
+		and apart < Tuning.HULL_LENGTH * 0.5 and not game.ship.visible)
+	await _run_seconds(Tuning.GREAT_FISH_DIVE_SECONDS + 0.5)
+	_check("then it dives: %.1f m under the water when the ending text appears" % -fish.height(),
+		fish.height() < -5.0 and game.state == game.State.ENDED)
+	_check("the fish fits inside the time the sinking is shown (%.1f of %.1f s)" % [
+		Tuning.GREAT_FISH_RISE_SECONDS + Tuning.GREAT_FISH_GULP_SECONDS + Tuning.GREAT_FISH_DIVE_SECONDS, Tuning.SINK_END_SECONDS],
+		Tuning.GREAT_FISH_RISE_SECONDS + Tuning.GREAT_FISH_GULP_SECONDS + Tuning.GREAT_FISH_DIVE_SECONDS <= Tuning.SINK_END_SECONDS)
+	game.free()
+
+
+func _look_tests() -> void:
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	print("\nTEST 37: the sailor at the steering oar holds its handle in both hands")
+	var game = _new_game(true)
+	game.ship.rotation.y = deg_to_rad(40.0)
+	var helmsman = null
+	var waited := 0.0
+	while helmsman == null and waited < 30.0:
+		await physics_frame
+		waited += dt
+		for sailor in game.ship.sailors:
+			if sailor.helm != null:
+				helmsman = sailor
+	_check("a bot takes the steering oar", helmsman != null)
+	await _run_seconds(0.8)
+	helmsman = null
+	for sailor in game.ship.sailors:
+		if sailor.helm != null:
+			helmsman = sailor
+	_check("0.8 s later a sailor is still at the oar (the bow is %.0f degrees off the waves)" % absf(rad_to_deg(game.ship.heading_error())),
+		helmsman != null)
+	if helmsman != null:
+		var handle: Vector3 = helmsman.helm.global_position
+		var reach := []    # how far each shoulder is from that hand's spot on the handle
+		var aim := []      # how many degrees each arm points away from it
+		var across: Vector3 = helmsman.get_child(0).global_basis.x.normalized()
+		for side in [-1.0, 1.0]:
+			var shoulder: Node3D = helmsman.get_child(0).get_node("LeftShoulder" if side < 0.0 else "RightShoulder")
+			var spot: Vector3 = handle + across * side * Tuning.HELM_HAND_APART * 0.5
+			var arm: Vector3 = shoulder.global_basis * Vector3.DOWN
+			reach.append(shoulder.global_position.distance_to(spot))
+			aim.append(rad_to_deg(arm.angle_to(spot - shoulder.global_position)))
+		var toward: Vector3 = game.ship.to_local(handle) - helmsman.position
+		var facing: Vector3 = game.ship.global_basis.inverse() * (helmsman.get_child(0).global_basis * Vector3.FORWARD)
+		var facing_off := rad_to_deg(Vector2(facing.x, facing.z).angle_to(Vector2(toward.x, toward.z)))
+		print("  the helmsman stands %.2f m from the steering spot, faces %.0f degrees off the handle; his shoulders are %.2f and %.2f m from where his hands go (arms %.2f m long), arms aimed %.1f and %.1f degrees off" % [
+			helmsman.deck_position.distance_to(Tuning.WHEEL_SPOT), facing_off, reach[0], reach[1], Models.ARM_LENGTH, aim[0], aim[1]])
+		_check("the helmsman has stepped up to the steering spot", helmsman.deck_position.distance_to(Tuning.WHEEL_SPOT) < 0.05)
+		_check("he faces the oar's handle", absf(facing_off) < 15.0)
+		_check("both arms point at the handle and are long enough to reach it",
+			aim[0] < 3.0 and aim[1] < 3.0 and reach[0] <= Models.ARM_LENGTH and reach[1] <= Models.ARM_LENGTH)
+		_check("the handle lights up while it is held", game._wheel_glow.visible)
+	game.free()
+	game = _new_game()
+	await _run_seconds(0.5)
+	var hanging := true
+	for sailor in game.ship.sailors:
+		for side in [-1.0, 1.0]:
+			var shoulder: Node3D = sailor.get_child(0).get_node("LeftShoulder" if side < 0.0 else "RightShoulder")
+			hanging = hanging and shoulder.rotation.is_equal_approx(Models.arm_rest_rotation(side))
+	_check("nobody steering: every arm hangs at the side and the handle is dark", hanging and not game._wheel_glow.visible)
+	game.free()
+
+	print("\nTEST 38: the water in the ship is drawn where the physics puts it, ending at the floor")
+	var yard: RigidBody3D = Ship.new()
+	root.add_child(yard)
+	var view = null
+	for child in yard.get_children():
+		if child.get_script() == InsideWaterView:
+			view = child
+	await _run_seconds(0.5)
+	_check("a dry ship shows no water", view != null and view.mesh.get_surface_count() == 0)
+	yard.add_water(0.4)
+	await _run_seconds(3.0)
+	var upright := _drawn_water(yard, view)
+	print("  upright, 400 litres: water from %.2f to %.2f m across, at most %.1f mm off the physics surface, deepest edge point %.1f mm" % [
+		upright.from, upright.to, upright.off * 1000.0, upright.edge_depth * 1000.0])
+	var ripple_most: float = Tuning.INNER_WATER_RIPPLE_STORM * Tuning.INNER_WATER_RIPPLES.size()
+	_check("the drawn surface lies on the physics surface (ripples aside) and never under the floor",
+		upright.off <= ripple_most + 0.001 and upright.under < 0.001)
+	_check("it ends where it meets the floor on both sides, not at a straight edge in the air",
+		upright.edge_depth < 0.002 and upright.from < 0.0 and upright.to > 0.0 and absf(upright.from + upright.to) < 0.05)
+	for sailor in yard.sailors:
+		sailor.place(Vector2(_side, sailor.deck_position.y))
+	await _run_seconds(20.0)
+	var heeled := _drawn_water(yard, view)
+	print("  all sailors to starboard (heel %.1f degrees): water from %.2f to %.2f m across" % [yard.heel_degrees(), heeled.from, heeled.to])
+	_check("with the ship heeled to starboard the water has run to the starboard side",
+		yard.heel_degrees() > 1.0 and heeled.from + heeled.to > upright.from + upright.to + 0.1 and heeled.edge_depth < 0.002)
+	_check("deep water is darker and more solid than shallow water, with a pale rim at the edge",
+		InsideWaterView.water_color(0.3).v < InsideWaterView.water_color(0.05).v
+		and InsideWaterView.water_color(0.3).a > InsideWaterView.water_color(0.05).a
+		and InsideWaterView.water_color(0.0).v > InsideWaterView.water_color(0.05).v)
+	yard.free()
+
+
+## The water surface as drawn on screen, measured against the physics: how
+## far across it reaches, how far it is off the level surface, how far any
+## point dips under the floor, and how deep the water is at the row ends.
+func _drawn_water(ship: RigidBody3D, view) -> Dictionary:
+	var result := {"from": INF, "to": -INF, "off": 0.0, "under": 0.0, "edge_depth": 0.0}
+	if view.mesh.get_surface_count() == 0:
+		return result
+	var points: PackedVector3Array = view.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	var plane: Plane = ship.inside_water_plane()
+	for k in points.size():
+		var p := points[k]
+		var level := (plane.d - plane.normal.x * p.x - plane.normal.z * p.z) / plane.normal.y
+		var floor_y := HullShape.inner_bottom_y(p.x)
+		result.off = maxf(result.off, absf(p.y - level))
+		result.under = maxf(result.under, floor_y - p.y)
+		result.from = minf(result.from, p.x)
+		result.to = maxf(result.to, p.x)
+		var across: int = view._across
+		if (k % across == 0 or k % across == across - 1) and absf(p.x) < HullShape.inner_half_beam() - 0.001:
+			result.edge_depth = maxf(result.edge_depth, level - floor_y)
+	return result
 
 
 ## Builds a fresh ship, puts sailor i at sideways spot spots[i], and runs the

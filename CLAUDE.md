@@ -55,8 +55,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/models.gd`: looks only: builds the figures, barrel, wheel and mast
   out of simple shapes.
 - `scripts/main.gd`: the game itself: rules, controls, weather, endings.
+- `scripts/great_fish.gd`: the great fish that swallows the ship when it goes
+  down (looks only; its shape is built in `models.gd`).
 - `scripts/hud.gd`, `scripts/compass.gd`: everything drawn on top of the game.
 - `scripts/sea_view.gd`: draws the sea with the same wave the physics uses.
+- `scripts/inside_water_view.gd`: draws the water lying in the ship where the
+  physics puts it (looks only), ending where it meets the curved floor.
 - `scripts/audio.gd`: plays the soundtrack, weather, noises and voices.
 - `audio/`: the sound files. Most are made by `tools/make_audio.py` from
   arithmetic alone. Rain, waves, wind, thunder, splashes, knocking and the
@@ -116,5 +120,9 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   that one clearly sooner than a crew that does everything.
 - The inside water lies level from side to side only. Lengthways it follows
   the ship (ribs across the bottom stop it running along the hull).
+- The crew is chosen on the start screen: 1 to 4 disciples, and how many of
+  them are bots. Players get the first seats, bots the last. A smaller crew
+  gets fewer leaks (`SMALL_CREW_FEWER_LEAKS`); playtest crews may have one to
+  four letters, e.g. `CREW=d,d`.
 - Scripts load each other with `preload`, not `class_name`, so the tests run
   on a fresh checkout without opening the editor first.
