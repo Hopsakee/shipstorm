@@ -45,7 +45,11 @@ const SUNK_DEPTH := 0.3              # m the top of the hull must be under the s
 const TURNING_FACTOR := 2.0 # how strongly a long hull is turned sideways to the waves (0.9 is realistic; higher is scaled up for fun)
 const STEERING_FORCE := 2600.0 # N, how hard a sailor can push the steering oar at full stick
 const START_HEADING_OFFSET_DEGREES := 4.0  # the ship starts this far off "bow into the waves", at most
-const WHEEL_SPOT := Vector2(0.8, 2.2)       # where the sailor stands to work the steering oar (x to starboard, y towards the stern)
+const WHEEL_SPOT := Vector2(0.55, 2.2)      # where the sailor stands to work the steering oar (x to starboard, y towards the stern)
+const HELM_HAND_HEIGHT := 0.85       # m above the helmsman's feet: the oar's handle (looks only)
+const HELM_HAND_REACH := 0.26        # m from the helmsman towards the hull side: the oar's handle (looks only)
+const HELM_HAND_APART := 0.16        # m between the helmsman's two hands on the handle (looks only)
+const HELM_FORK_ASTERN := 0.1        # m: the fork the oar rests in is this far astern of the helmsman (looks only)
 const WHEEL_REACH := 0.7             # m, how close a sailor must stand to hold the wheel
 
 # --- Storm: gets worse in clear steps -----------------------------------------------
@@ -57,7 +61,7 @@ const LEAK_INTERVAL_START := 16.0 # s between new leaks at storm level 1; divide
 const FIRST_LEAK_SECONDS := 4.0 # the first leak comes this soon
 const WAVE_CHANGE_PER_SECOND := 0.06 # m per second: how fast the waves grow to a new storm level's height
 const CALM_SECONDS := 5.0            # how long the storm takes to go quiet after Jesus wakes
-const SINK_END_SECONDS := 4.0        # how long the sinking is shown before the ending text
+const SINK_END_SECONDS := 6.5        # how long the sinking (and the great fish) is shown before the ending text
 
 # --- The sail and the wind ---------------------------------------------------------
 const AIR_DENSITY := 1.2             # kg/m^3
@@ -72,7 +76,8 @@ const SAIL_FURL_SECONDS := 9.0       # how long one sailor needs to take the who
 const SAIL_REACH := 1.1              # m, how close to the mast a sailor must stand to haul on the sail
 const SAIL_LOOSE_LEVELS := [6, 10]   # at these storm levels the wind tears part of the sail loose again
 const SAIL_LOOSE_AMOUNT := 0.6       # how much of the sail comes loose then (1 = all of it)
-const HEAVE_EVERY_SECONDS := 2.2     # a sailor hauling on the sail calls "Heave!" this often
+const HAUL_CREAK_EVERY_SECONDS := 2.2  # the rope creaks this often while a sailor hauls on the sail
+const HAUL_CREAK_VOLUME := 0.35      # and this loud (1 = full)
 const BOT_SAIL_FROM := 0.05          # a bot goes to take in the sail when more than this much of it is out
 
 # --- Wind shifts and big waves: what keeps the sailor at the wheel busy ---------------
@@ -159,7 +164,8 @@ const BOT_CALL_STEER_SECONDS := 20.0 # a bot calls for someone to steer at most 
 const BOT_BAIL_FROM_DEPTH := 0.03    # m of water at the deepest spot before a bot starts bailing
 
 # --- Sailors ------------------------------------------------------------------
-const SAILOR_COUNT := 4
+const SAILOR_COUNT := 4          # the most sailors the boat takes; the players choose 1 to 4 on the start screen
+const SMALL_CREW_FEWER_LEAKS := true  # game rule: a crew of two gets half the leaks of a crew of four, and so on
 const SAILOR_MASS := 200.0       # kg each (from the build plan)
 const SAILOR_HEIGHT := 1.6       # m, looks only
 const SAILOR_RADIUS := 0.25      # m, looks only
@@ -224,7 +230,7 @@ const ROPE_TIGHT_COLOR := Color(0.3, 0.8, 0.3)
 const ROPE_SLACK_COLOR := Color(0.95, 0.2, 0.15)
 const WHEEL_COLOR := Color(0.3, 0.2, 0.1)
 const WHEEL_HELD_COLOR := Color(1.0, 0.8, 0.1)   # the wheel lights up while a sailor holds it
-const WHEEL_TURN_DEGREES := 25.0     # looks only: how far the steering oar swings at full stick
+const WHEEL_TURN_DEGREES := 15.0     # looks only: how far the steering oar swings at full stick
 const ACTIVITY_COLOR := Color(1.0, 1.0, 0.6)
 const LABEL_FONT_SIZE := 72           # size of the texts that float above sailors' heads
 const LABEL_OUTLINE_SIZE := 20        # their dark outline, so they stay readable on any background
@@ -240,7 +246,18 @@ const LIGHTNING_FLASH_ENERGY := 3.0  # how bright a lightning flash lights the s
 const LEAK_JET_COLOR := Color(0.5, 0.75, 1.0)
 const LEAK_JET_RADIUS := 0.05        # m, looks only: thickness of the water jet from a leak
 const LEAK_COLOR := Color(0.9, 0.1, 0.1)
-const INNER_WATER_COLOR := Color(0.25, 0.55, 0.85, 0.8)
+# The water lying in the bottom of the ship (looks only; how much there is and how it lies is physics).
+const INNER_WATER_SHALLOW_COLOR := Color(0.3, 0.52, 0.55, 0.45)  # a few centimetres deep: clear, the planks show through
+const INNER_WATER_DEEP_COLOR := Color(0.07, 0.24, 0.3, 0.92)    # deep water: dark green-blue and nearly solid
+const INNER_WATER_FOAM_COLOR := Color(0.88, 0.92, 0.88, 0.8)    # the pale rim where the water runs out on the floor
+const INNER_WATER_DEEP_AT := 0.25    # m: from this depth on the water has the deep colour
+const INNER_WATER_FOAM_DEPTH := 0.015# m: water shallower than this shows foam, and its ripples die down
+const INNER_WATER_GRID := Vector2(0.1, 0.25)  # m between the points the surface is drawn with (across, along)
+const INNER_WATER_ROUGHNESS := 0.08  # low: the water is shiny and catches the light
+const INNER_WATER_RIPPLE_CALM := 0.004   # m: height of the ripples on a calm day
+const INNER_WATER_RIPPLE_STORM := 0.02   # m: and in a full storm
+const INNER_WATER_RIPPLE_FULL_AT := 0.6  # m of wave amplitude outside at which the ripples inside are at their highest
+const INNER_WATER_RIPPLES := [[0.9, 1.0, 0.3], [0.55, -0.6, 1.0], [1.4, 0.2, -1.0]]  # trains of ripples: [wavelength in m, direction across, direction along]
 const PANEL_COLOR := Color(0.05, 0.08, 0.14, 0.72)   # dark see-through panels behind the on-screen texts
 const TEXT_COLOR := Color(0.96, 0.96, 0.92)
 const ACCENT_COLOR := Color(1.0, 0.78, 0.25)         # titles and highlights
@@ -262,6 +279,25 @@ const FOG_STORM := 0.012             # and in the full storm
 const CAMERA_FOV := 50.0         # degrees
 const SUN_ROTATION_DEGREES := Vector3(-50.0, -30.0, 0.0)
 
+# --- The great fish that comes when the ship goes down (looks only) ------------------------------
+const GREAT_FISH_SIZE := 18.0        # m: its head is about a third of this long, the whole fish a little longer
+const GREAT_FISH_COLOR := Color(0.27, 0.38, 0.5)
+const GREAT_FISH_BELLY_COLOR := Color(0.78, 0.82, 0.8)
+const GREAT_FISH_MOUTH_COLOR := Color(0.55, 0.13, 0.16)
+const GREAT_FISH_RISE_SECONDS := 2.4   # coming up from the deep ahead of the bow, mouth opening
+const GREAT_FISH_GULP_SECONDS := 1.8   # gliding over the sinking ship and closing its mouth around it
+const GREAT_FISH_DIVE_SECONDS := 2.3   # going back down
+const GREAT_FISH_FLOAT_HEIGHT := 1.0   # m above the water: where the corner of its mouth is while it is at the surface
+const GREAT_FISH_START_DEPTH := 7.0    # m under the surface where it starts
+const GREAT_FISH_START_BACK := 7.0     # m further ahead of the bow where it starts
+const GREAT_FISH_DIVE_DEPTH := 10.0    # m under the surface where it ends
+const GREAT_FISH_DIVE_ON := 8.0        # m it swims on while diving
+const GREAT_FISH_JAW_DEGREES := 38.0   # how wide the upper jaw opens (the lower jaw opens half as far)
+const GREAT_FISH_NOSE_UP_DEGREES := 25.0    # how steeply it comes up
+const GREAT_FISH_NOSE_DOWN_DEGREES := 30.0  # and goes down
+const CAMERA_SINK_POSITION := Vector3(0.0, 15.0, 15.0)  # the camera pulls back when the ship goes down, to show the great fish
+const CAMERA_SINK_LOOK_AT := Vector3(0.0, 0.0, -3.0)
+
 # --- Texts on screen ---------------------------------------------------------------------------
 const TEXT_CALM_TITLE := "\"Peace! Be still!\""
 const TEXT_CALM_BODY := "The wind dropped and the sea went completely calm.\nYou tried on your own for %s."
@@ -275,7 +311,6 @@ const TEXT_SAIL_LOOSE := "The sail has torn loose!"
 const TEXT_SAIL_HAULING := "Taking in the sail %d%%"
 const TEXT_HINT_SAIL := "Hold Space / A to take in the sail"
 const TEXT_BIG_WAVE := "Big waves coming!"
-const TEXT_HEAVE := "Heave!"
 const TEXT_SAIL_SHOUT := "The sail!"
 const TEXT_KNOCKED := "Ouch!"
 const TEXT_SLIPPING := "Whoa!"
@@ -288,9 +323,37 @@ const TEXT_PATCHING := "Patching %d%%"
 const TEXT_PATCHING_TOGETHER := "Patching together %d%%"
 const TEXT_BAILING_RATE := "Bailing %.0f L/s"
 const TEXT_CALL_STEER := "Somebody steer!"
-const TEXT_START_TITLE := "Storm on the\nSea of Galilee"
-const TEXT_START_BODY := "Keep the ship afloat.\nSomeone is asleep in the stern.\nWalk around and try the buttons."
-const TEXT_START_PROMPT := "Press Enter or Start to begin"
+# The start screen. A word in [brackets] is drawn as a key cap (a key or a controller button).
+const TEXT_START_TITLE := "Storm on the Sea of Galilee"
+const TEXT_START_BODY := "Keep the boat afloat. Someone is asleep in the stern."
+const TEXT_START_CREW_HEADER := "WHO IS IN THE BOAT"
+const TEXT_START_CONTROLS_HEADER := "HOW TO PLAY"
+const TEXT_KEYBOARD := "Keyboard"
+const TEXT_CONTROLLER := "Controller"
+const TEXT_CREW_SIZE := "Disciples in the boat: %d"
+const TEXT_CREW_SIZE_KEYS := "[1] [2] [3] [4]"
+const TEXT_CREW_SIZE_BUTTONS := "[LB] fewer  [RB] more"
+const TEXT_CREW_BOTS := "Played by the computer: %d"
+const TEXT_CREW_BOTS_KEYS := "[B] change"
+const TEXT_CREW_BOTS_BUTTONS := "[X] change"
+const TEXT_ROLE_PLAYER := "Player"
+const TEXT_ROLE_COMPUTER := "Computer"
+const TEXT_ROLE_EMPTY := "not aboard"
+const TEXT_START_CONTROLS := [   # [what, keyboard, controller]
+	["Walk", "[Arrows] or [WASD]", "[Left stick]"],
+	["Patch, steer, take in the sail,\ntie a jar, pull in a mate", "Hold [Space]", "Hold [A]"],
+	["Bail (tap fast!)", "Tap [Space]", "Tap [A]"],
+	["Wake Jesus (stand next to him)", "Hold [Enter]", "Hold [Y]"],
+]
+const TEXT_START_PROMPT := "Press [Enter] or [Start] to begin"
+const TEXT_START_TRY := "Until then you can walk around and try the buttons."
+const TEXT_CREW_PLAYERS := "Players: %s"
+const TEXT_CREW_BOT_NAMES := "Computer: %s"
+const TEXT_CREW_NOBODY := "nobody"
+const START_CARD_SIZE := Vector2(118, 64)   # pixels: one seat card on the start screen
+const KEY_CAP_COLOR := Color(0.95, 0.93, 0.86)       # key caps on the start screen
+const KEY_CAP_TEXT_COLOR := Color(0.1, 0.1, 0.12)
+const EMPTY_SEAT_COLOR := Color(0.35, 0.35, 0.38, 0.6)
 const SAILOR_NAMES := ["Red", "Green", "Yellow", "Purple"]
 const AWARD_BAILER := "Bucket hero"
 const AWARD_PATCHER := "Master plugger"

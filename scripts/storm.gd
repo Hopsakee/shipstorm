@@ -17,8 +17,13 @@ static func wave_amplitude(level: int) -> float:
 
 
 ## Seconds between new leaks at a storm level: twice as often at level 2, and so on.
-static func leak_interval(level: int) -> float:
-	return Tuning.LEAK_INTERVAL_START / level
+## A smaller crew gets fewer leaks, so that every sailor has about as many
+## leaks to deal with as in a full boat: half as many for two sailors as for four.
+static func leak_interval(level: int, crew: int = Tuning.SAILOR_COUNT) -> float:
+	var full_boat: float = Tuning.LEAK_INTERVAL_START / level
+	if not Tuning.SMALL_CREW_FEWER_LEAKS:
+		return full_boat
+	return full_boat * Tuning.SAILOR_COUNT / clampi(crew, 1, Tuning.SAILOR_COUNT)
 
 
 ## Wind speed in metres per second at a storm level.

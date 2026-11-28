@@ -3,7 +3,8 @@ extends SceneTree
 ## computer can. Prints one line with how it went. Run many of these with
 ## ./run_playtests.sh. Settings come from environment variables:
 ##   SEED  = a number; the same number gives the same game
-##   CREW  = four letters separated by commas: d = diligent, l = lazy,
+##   CREW  = one to four letters separated by commas, one per disciple in
+##           the boat: d = diligent, l = lazy,
 ##           w = wants to wake Jesus early, i = a player who does nothing
 ##           (with a player aboard the bots leave the steering alone)
 ##   LIMIT = stop after this many seconds of game time
@@ -24,7 +25,8 @@ func _play() -> void:
 	game.random_seed = int(OS.get_environment("SEED"))
 	var crew := OS.get_environment("CREW").split(",")
 	var kinds := {"d": Bot.Personality.DILIGENT, "l": Bot.Personality.LAZY, "w": Bot.Personality.WAKER}
-	for i in 4:
+	game.crew_size = crew.size()
+	for i in crew.size():
 		if crew[i] == "i":
 			# A player who does nothing at all. With a player aboard, the bots do not steer.
 			game.idle_seats.append(i)

@@ -29,7 +29,7 @@ REFS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice_refs")
 SAILORS = ["red", "green", "yellow", "purple"]
 # Everything a sailor can shout. These must match the texts in scripts/tuning.gd.
 LINES = ["Bail!", "A leak!", "Hold on!", "Water!", "We're sinking!", "HELP!", "Wake him!", "We're going down!",
-         "Somebody steer!", "Help! Man overboard!", "Ouch!", "Whoa!", "Heave!", "The sail!"]
+         "Somebody steer!", "Help! Man overboard!", "Ouch!", "Whoa!", "The sail!"]
 PEACE = ("purple", "Peace! Be still.")
 
 

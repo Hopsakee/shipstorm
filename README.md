@@ -27,7 +27,13 @@ Needs Godot 4.7.2 stable (Linux).
 | Show or hide the controls | | H |
 | Show the physics numbers | | F1 |
 
-Gamepads 1-4 control sailors 1-4. Sailors without a player are played by bots.
+On the start screen you choose the crew: keys 1 to 4 (or LB / RB) set how
+many disciples are in the boat, B (or X) sets how many of them the computer
+plays. So you can play alone, with two to four people and no bots, or for
+example with two people and two bots. The players get the first sailors (Red,
+then Green...); gamepad 1 controls Red, gamepad 2 Green, and so on. The
+keyboard starts on the first player's sailor that has no gamepad. A smaller
+crew gets fewer leaks. When the ship goes down, a great fish comes for it.
 Bots never steer when a real player is in the game: the steering oar is yours.
 
 Test keys for trying things alone: L makes a leak, K sends a set of big

@@ -73,6 +73,17 @@ static func rod(parent: Node3D, from: Vector3, to: Vector3, radius: float, color
 	return part
 
 
+## How high a figure's shoulder joints are above its feet, and how long its arms are (m).
+const SHOULDER_HEIGHT := 0.86
+const ARM_LENGTH := 0.42
+
+
+## How an arm hangs when it is not holding anything: a little out from the body.
+## `side` is -1 for the left arm, +1 for the right.
+static func arm_rest_rotation(side: float) -> Vector3:
+	return Vector3(0.0, 0.0, deg_to_rad(side * 12.0))
+
+
 ## A fisherman facing forward (towards -z), feet on the ground at y = 0: a
 ## knee-length tunic in his own colour with a rope belt, bare arms, sandals,
 ## a head cloth with a band, and a beard.
@@ -86,12 +97,18 @@ static func person(tunic: Color, head_cloth := true) -> Node3D:
 		# Legs and sandals below the hem.
 		tube(figure, 0.07, 0.07, 0.2, Tuning.SKIN_COLOR, Vector3(side * 0.11, 0.1, 0.0))
 		ball(figure, 0.09, Tuning.SANDAL_COLOR, Vector3(side * 0.11, 0.03, -0.05), Vector3(1.0, 0.45, 1.6))
-		# Short sleeves and bare arms.
+		# Short sleeves and bare arms. Each arm hangs from a shoulder joint
+		# ("LeftShoulder", "RightShoulder"), so a figure can reach for something.
 		ball(figure, 0.1, tunic, Vector3(side * 0.24, 0.88, 0.0))
+		var shoulder := Node3D.new()
+		shoulder.name = "LeftShoulder" if side < 0.0 else "RightShoulder"
+		shoulder.position = Vector3(side * 0.26, SHOULDER_HEIGHT, 0.0)
+		shoulder.rotation = arm_rest_rotation(side)
+		figure.add_child(shoulder)
 		var arm := CapsuleMesh.new()
 		arm.radius = 0.06
-		arm.height = 0.42
-		_add(figure, arm, Tuning.SKIN_COLOR, Vector3(side * 0.29, 0.66, 0.0), Vector3(0.0, 0.0, side * 12.0))
+		arm.height = ARM_LENGTH
+		_add(shoulder, arm, Tuning.SKIN_COLOR, Vector3(0.0, -ARM_LENGTH * 0.5, 0.0))
 		# Eyes.
 		ball(figure, 0.033, Tuning.EYE_COLOR, Vector3(side * 0.075, 1.2, -0.175))
 	ball(figure, 0.2, Tuning.SKIN_COLOR, Vector3(0.0, 1.16, 0.0))
@@ -137,31 +154,40 @@ static func barrel(radius: float) -> Node3D:
 	return root
 
 
-## The steering oar on the starboard quarter. Returns [the whole thing, the
-## part that swings when a sailor steers, the grip that lights up when held].
-static func steering_oar() -> Array:
+## The steering oar on the starboard quarter, resting in a fork on the
+## hull's edge. Its shaft runs from just above the fork down into the water
+## astern; a short tiller bar runs from the top of the shaft inboard and down
+## to the handle, at `grip` (measured from the fork's foot), where the
+## helmsman's hands go. Returns [the whole thing, the part that swings when a
+## sailor steers, the handle (which lights up while it is held)].
+static func steering_oar(grip: Vector3) -> Array:
 	var root := Node3D.new()
 	# The fork it rests in, on the hull's edge.
-	block(root, Vector3(0.1, 0.25, 0.1), Tuning.WOOD_DARK_COLOR, Vector3(0.0, 0.1, 0.0))
+	block(root, Vector3(0.1, 0.14, 0.1), Tuning.WOOD_DARK_COLOR, Vector3(0.0, 0.07, 0.0))
 	var swing := Node3D.new()
-	swing.position = Vector3(0.0, 0.25, 0.0)
+	swing.position = Vector3(0.0, 0.12, 0.0)
 	root.add_child(swing)
-	# Shaft from the grip inboard, over the edge, down into the water astern.
-	var grip_end := Vector3(-0.75, 0.55, -0.35)
+	# Shaft from its top, through the fork, down into the water astern.
 	var blade_end := Vector3(0.75, -1.5, 2.1)
-	rod(swing, grip_end, blade_end, 0.045, Tuning.WOOD_LIGHT_COLOR)
+	var top := -0.06 * blade_end
+	rod(swing, top, blade_end, 0.045, Tuning.WOOD_LIGHT_COLOR)
 	var blade := rod(swing, blade_end * 0.66, blade_end, 0.22, Tuning.WOOD_LIGHT_COLOR)
 	blade.scale = Vector3(1.0, 1.0, 0.18)
-	var grip := ring(swing, 0.07, 0.12, Tuning.WHEEL_HELD_COLOR, grip_end)
+	# The tiller bar from the top of the shaft to the handle.
+	var handle := grip - swing.position
+	rod(swing, top, handle, 0.035, Tuning.WOOD_DARK_COLOR)
+	ball(swing, 0.045, Tuning.WOOD_DARK_COLOR, top)
+	ball(swing, 0.05, Tuning.WOOD_DARK_COLOR, handle)
+	var glow_ring := ring(swing, 0.07, 0.12, Tuning.WHEEL_HELD_COLOR, handle,
+		Vector3(0.0, 0.0, 90.0))
 	var glow := StandardMaterial3D.new()
 	glow.albedo_color = Tuning.WHEEL_HELD_COLOR
 	glow.emission_enabled = true
 	glow.emission = Tuning.WHEEL_HELD_COLOR
 	glow.emission_energy_multiplier = 2.0
-	grip.material_override = glow
-	grip.scale = Vector3.ONE * 2.2
-	grip.visible = false
-	return [root, swing, grip]
+	glow_ring.material_override = glow
+	glow_ring.visible = false
+	return [root, swing, glow_ring]
 
 
 ## The mast with its yard, a furled square sail, and an oil lamp that gives
@@ -234,3 +260,63 @@ static func rope_coil() -> Node3D:
 static func hill(parent: Node3D, at: Vector3, width: float, height: float, color: Color) -> void:
 	var part := ball(parent, 1.0, color, at, Vector3(width, height, width * 0.6))
 	part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Half a ball: a dome with its flat side down.
+static func dome(parent: Node3D, color: Color, squash: Vector3) -> MeshInstance3D:
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 1.0
+	mesh.is_hemisphere = true
+	mesh.radial_segments = 24
+	mesh.rings = 8
+	var part := _add(parent, mesh, color, Vector3.ZERO)
+	part.scale = squash
+	return part
+
+
+## The great fish. It faces forward (towards -z) and its middle point is the
+## corner of its mouth, so the jaws can swing open around it. `size` is in
+## metres: the head is 0.3 of it long, the whole fish about 1.25 of it.
+## Returns [the whole fish, the upper jaw, the lower jaw].
+static func great_fish(size: float) -> Array:
+	var root := Node3D.new()
+	var back: Color = Tuning.GREAT_FISH_COLOR
+	var belly: Color = Tuning.GREAT_FISH_BELLY_COLOR
+	# The body behind the head, and a lighter belly under it.
+	ball(root, 1.0, back, Vector3(0.0, 0.0, 0.27) * size, Vector3(0.17, 0.16, 0.36) * size)
+	ball(root, 1.0, belly, Vector3(0.0, -0.025, 0.25) * size, Vector3(0.15, 0.145, 0.33) * size)
+	# The tail: a stalk and an upright fin with two lobes.
+	var stalk := tube(root, 0.02 * size, 0.1 * size, 0.38 * size, back, Vector3(0.0, 0.0, 0.74) * size,
+		Vector3(90.0, 0.0, 0.0))
+	stalk.scale = Vector3(0.6, 1.0, 1.0)
+	for side in [-1.0, 1.0]:
+		var lobe := ball(root, 1.0, back, Vector3(0.0, side * 0.085, 0.96) * size, Vector3(0.012, 0.13, 0.06) * size)
+		lobe.rotation_degrees.x = side * 28.0
+		# A fin on each flank.
+		var flank := ball(root, 1.0, back, Vector3(side * 0.18, -0.07, 0.2) * size, Vector3(0.09, 0.012, 0.05) * size)
+		flank.rotation_degrees = Vector3(0.0, side * -30.0, side * -25.0)
+	# The fin on its back.
+	var top_fin := ball(root, 1.0, back, Vector3(0.0, 0.16, 0.33) * size, Vector3(0.012, 0.075, 0.1) * size)
+	top_fin.rotation_degrees.x = -25.0
+	# The head: two half shells that close into one rounded head.
+	var head := Vector3(0.165, 0.15, 0.3) * size
+	var inside := Vector3(0.155 * size, 0.01 * size, 0.285 * size)
+	var upper := Node3D.new()
+	root.add_child(upper)
+	dome(upper, back, head)
+	ball(upper, 1.0, Tuning.GREAT_FISH_MOUTH_COLOR, Vector3.ZERO, inside)
+	for side in [-1.0, 1.0]:
+		ball(upper, 0.024 * size, Color.WHITE, Vector3(side * 0.135, 0.07, -0.1) * size)
+		ball(upper, 0.012 * size, Tuning.EYE_COLOR, Vector3(side * 0.152, 0.072, -0.108) * size)
+	var lower := Node3D.new()
+	root.add_child(lower)
+	var chin := dome(lower, belly, Vector3(head.x, head.y * 0.8, head.z))
+	chin.rotation_degrees.z = 180.0
+	ball(lower, 1.0, Tuning.GREAT_FISH_MOUTH_COLOR, Vector3.ZERO, inside)
+	return [root, upper, lower]
+
+
+## How long the great fish's head is, from the corner of its mouth to its snout.
+static func great_fish_head_length(size: float) -> float:
+	return 0.3 * size

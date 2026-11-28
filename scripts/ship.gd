@@ -22,6 +22,7 @@ const Sailor = preload("res://scripts/sailor.gd")
 const Leak = preload("res://scripts/leak.gd")
 const Sea = preload("res://scripts/sea.gd")
 const Models = preload("res://scripts/models.gd")
+const InsideWaterView = preload("res://scripts/inside_water_view.gd")
 
 var sailors: Array = []
 ## The open leaks.
@@ -61,7 +62,6 @@ var _inner_parts: PackedFloat32Array
 var _capacity := 0.0                   # m^3 of water that fits inside, brim-full
 var _surface_height := 0.0             # height of the inside water surface above the ship's centre
 var _surface_normal := Vector3.UP      # "straight up" as seen from the ship
-var _surface_mesh := ImmediateMesh.new()
 var _sail_pivot: Node3D                # looks: the sail hangs from here
 var _sail_sway := 0.0                  # looks: the clock that makes the sail swing
 
@@ -97,15 +97,30 @@ func _init() -> void:
 	_build_hull_model()
 	_build_water_surface_model()
 	_build_sea_mask()
-	var first := -(Tuning.SAILOR_COUNT - 1) * 0.5 * Tuning.SAILOR_START_SPACING
-	for i in Tuning.SAILOR_COUNT:
+	set_crew(Tuning.SAILOR_COUNT)
+
+
+## Sets how many sailors are in the ship (1 to 4) and lines them up along the
+## middle. A smaller crew weighs less, so the ship floats higher: that follows
+## by itself from Archimedes, nothing is adjusted for it. Meant for before
+## the storm starts.
+func set_crew(count: int) -> void:
+	while sailors.size() > count:
+		var gone = sailors.pop_back()
+		remove_child(gone)
+		gone.queue_free()
+	while sailors.size() < count:
 		var sailor := Sailor.new()
-		sailor.setup(i)
-		sailor.place(Vector2(0.0, first + i * Tuning.SAILOR_START_SPACING))
+		sailor.setup(sailors.size())
 		add_child(sailor)
 		sailors.append(sailor)
-	# Start at the depth where the ship floats in balance, so it does not bob at the start.
-	position = Vector3(0.0, Tuning.WATER_LEVEL - HullShape.keel_y() - expected_draft(), 0.0)
+	var first := -(count - 1) * 0.5 * Tuning.SAILOR_START_SPACING
+	for i in count:
+		sailors[i].place(Vector2(0.0, first + i * Tuning.SAILOR_START_SPACING))
+	if not is_inside_tree():
+		# Start at the depth where the ship floats in balance, so it does not bob at the start.
+		position = Vector3(position.x, Tuning.WATER_LEVEL - HullShape.keel_y() - expected_draft(0.0, count),
+			position.z)
 
 
 ## The box the hull fits in, as (beam, depth, length): x = sideways, y = up, z = lengthways.
@@ -123,8 +138,8 @@ func water_capacity() -> float:
 
 
 ## Mass of hull and crew, without any water inside.
-static func dry_mass() -> float:
-	return Tuning.HULL_MASS + Tuning.SAILOR_COUNT * Tuning.SAILOR_MASS
+static func dry_mass(crew: int = Tuning.SAILOR_COUNT) -> float:
+	return Tuning.HULL_MASS + crew * Tuning.SAILOR_MASS
 
 
 func water_mass() -> float:
@@ -145,7 +160,7 @@ func total_mass() -> float:
 	for sailor in sailors:
 		if not sailor.is_aboard():
 			overboard += 1
-	return dry_mass() - overboard * Tuning.SAILOR_MASS + cargo_mass() + water_mass()
+	return dry_mass(sailors.size()) - overboard * Tuning.SAILOR_MASS + cargo_mass() + water_mass()
 
 
 ## Puts something heavy in the ship. From then on the ship feels its weight.
@@ -158,7 +173,7 @@ func add_cargo(thing) -> void:
 ## than the mass of water the whole hull can push aside. This is the amount
 ## of water inside (m^3) at which that happens.
 func sink_volume() -> float:
-	return (Laws.displaced_mass(_hull_volume, Tuning.WATER_DENSITY) - dry_mass() - cargo_mass()) \
+	return (Laws.displaced_mass(_hull_volume, Tuning.WATER_DENSITY) - dry_mass(sailors.size()) - cargo_mass()) \
 		/ Tuning.WATER_DENSITY
 
 
@@ -256,8 +271,8 @@ func is_sunk() -> bool:
 
 ## Draft (depth of the keel under water) that Archimedes predicts for the
 ## level ship with a given amount of water inside.
-static func expected_draft(inside_water_mass := 0.0) -> float:
-	return HullShape.draft_for_mass(dry_mass() + inside_water_mass)
+static func expected_draft(inside_water_mass := 0.0, crew: int = Tuning.SAILOR_COUNT) -> float:
+	return HullShape.draft_for_mass(dry_mass(crew) + inside_water_mass)
 
 
 ## Pours water in (positive) or takes it out (negative), in cubic metres.
@@ -525,16 +540,6 @@ func _process(_delta: float) -> void:
 	_sail_pivot.visible = sail_out > 0.01
 	_sail_pivot.scale = Vector3(1.0, maxf(sail_out, 0.01), 1.0 + 0.5 * blow + 0.25 * blow * sin(_sail_sway * 1.7))
 	_sail_pivot.rotation.x = (0.06 + 0.2 * blow) * sin(_sail_sway)
-	_surface_mesh.clear_surfaces()
-	var outline := water_surface_outline()
-	if outline.size() < 3:
-		return
-	_surface_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(1, outline.size() - 1):
-		_surface_mesh.surface_add_vertex(outline[0])
-		_surface_mesh.surface_add_vertex(outline[i])
-		_surface_mesh.surface_add_vertex(outline[i + 1])
-	_surface_mesh.surface_end()
 
 
 ## Heel in degrees. Positive = starboard (right) side down, negative = port (left) side down.
@@ -721,14 +726,15 @@ func _add_quad(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3
 		tool.add_vertex(point)
 
 
+## Looks only: the water lying in the bottom of the ship (see inside_water_view.gd).
 func _build_water_surface_model() -> void:
-	var instance := MeshInstance3D.new()
-	instance.mesh = _surface_mesh
-	var material := StandardMaterial3D.new()
-	material.albedo_color = Tuning.INNER_WATER_COLOR
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.roughness = 0.2
-	material.render_priority = -2   # drawn before the invisible lid and the sea
-	instance.material_override = material
-	add_child(instance)
+	var view := InsideWaterView.new()
+	view.setup(self)
+	add_child(view)
+
+
+## The level surface of the inside water, in the ship's own directions: the
+## points p with normal . p = d. (Its height only means something while
+## there is water in the ship.)
+func inside_water_plane() -> Plane:
+	return Plane(_surface_normal, _surface_height)

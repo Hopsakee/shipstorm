@@ -32,6 +32,10 @@ var _flash_style: StyleBoxFlat
 var _banner: Label
 var _banner_left := 0.0
 var _start: PanelContainer
+var _crew_cards: Array = []   # one [card style, name, role] per seat on the start screen
+var _crew_size_text: Label
+var _crew_bots_text: Label
+var _crew_summary := ""
 var _ending: PanelContainer
 var _ending_title: Label
 var _ending_body: Label
@@ -101,15 +105,7 @@ func _ready() -> void:
 	_banner.visible = false
 	add_child(_banner)
 
-	# Start screen.
-	var start_box := _panel(Control.PRESET_CENTER_LEFT, 14, 22)
-	_start = start_box.get_parent().get_parent()
-	_start.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_centered(_text(start_box, 34, Tuning.ACCENT_COLOR)).text = Tuning.TEXT_START_TITLE
-	_centered(_text(start_box, 17, Tuning.TEXT_COLOR)).text = Tuning.TEXT_START_BODY
-	_centered(_text(start_box, 15, Tuning.TEXT_COLOR)).text = "\n" + HELP_TEXT.get_slice("\nTab", 0) + "\n"
-	_centered(_text(start_box, 24, Tuning.ACCENT_COLOR)).text = Tuning.TEXT_START_PROMPT
-	_start.visible = false
+	_build_start_screen()
 
 	# Ending panel.
 	var end_box := _panel(Control.PRESET_CENTER, 0, 28)
@@ -121,6 +117,134 @@ func _ready() -> void:
 	_ending_scores = _centered(_text(end_box, 17, Tuning.TEXT_COLOR))
 	_centered(_text(end_box, 20, Tuning.ACCENT_COLOR)).text = Tuning.TEXT_PLAY_AGAIN
 	_ending.visible = false
+
+
+## The start screen, in blocks from top to bottom: the title, one line about
+## the game, four seat cards that show who is in the boat (a player, the
+## computer, or nobody), how to change that, the controls, and how to begin.
+## Keyboard and controller each have their own column, and every key or
+## button is drawn as a little key cap, so "B" on the keyboard and "X" on the
+## controller cannot be mixed up.
+func _build_start_screen() -> void:
+	var box := _panel(Control.PRESET_CENTER_LEFT, 14, 24)
+	box.add_theme_constant_override("separation", 10)
+	_start = box.get_parent().get_parent()
+	_start.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_centered(_text(box, 34, Tuning.ACCENT_COLOR)).text = Tuning.TEXT_START_TITLE
+	_centered(_text(box, 18, Tuning.TEXT_COLOR)).text = Tuning.TEXT_START_BODY
+
+	_header(box, Tuning.TEXT_START_CREW_HEADER)
+	var cards := HBoxContainer.new()
+	cards.alignment = BoxContainer.ALIGNMENT_CENTER
+	cards.add_theme_constant_override("separation", 8)
+	box.add_child(cards)
+	for i in Tuning.SAILOR_COUNT:
+		var card := PanelContainer.new()
+		card.custom_minimum_size = Tuning.START_CARD_SIZE
+		var style := StyleBoxFlat.new()
+		style.set_corner_radius_all(8)
+		style.set_border_width_all(3)
+		card.add_theme_stylebox_override("panel", style)
+		var inside := VBoxContainer.new()
+		inside.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(inside)
+		var name_label := _centered(_text(inside, 18, Tuning.TEXT_COLOR))
+		name_label.text = Tuning.SAILOR_NAMES[i]
+		var role := _centered(_text(inside, 14, Tuning.TEXT_COLOR))
+		cards.add_child(card)
+		_crew_cards.append([style, name_label, role])
+
+	var crew_table := _table(box)
+	_crew_size_text = _table_row(crew_table, "", Tuning.TEXT_CREW_SIZE_KEYS, Tuning.TEXT_CREW_SIZE_BUTTONS)
+	_crew_bots_text = _table_row(crew_table, "", Tuning.TEXT_CREW_BOTS_KEYS, Tuning.TEXT_CREW_BOTS_BUTTONS)
+
+	_header(box, Tuning.TEXT_START_CONTROLS_HEADER)
+	var controls := _table(box)
+	for row in Tuning.TEXT_START_CONTROLS:
+		_table_row(controls, row[0], row[1], row[2])
+
+	var begin := _keys_line(box, Tuning.TEXT_START_PROMPT, 24)
+	begin.alignment = BoxContainer.ALIGNMENT_CENTER
+	_centered(_text(box, 15, Tuning.TEXT_COLOR)).text = Tuning.TEXT_START_TRY
+	_start.visible = false
+
+
+## A small heading in capitals, with a thin line under it.
+func _header(box: Control, text: String) -> void:
+	var label := _text(box, 15, Tuning.ACCENT_COLOR)
+	label.text = text
+	box.add_child(HSeparator.new())
+
+
+## A table with three columns: what, keyboard, controller. Its first row is the column titles.
+func _table(box: Control) -> GridContainer:
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 22)
+	grid.add_theme_constant_override("v_separation", 8)
+	box.add_child(grid)
+	_text(grid, 13, Tuning.TEXT_COLOR).text = ""
+	for title in [Tuning.TEXT_KEYBOARD, Tuning.TEXT_CONTROLLER]:
+		var label := _text(grid, 13, Tuning.ACCENT_COLOR)
+		label.text = title
+	return grid
+
+
+## One row of a table. Returns the label of its first column.
+func _table_row(grid: GridContainer, what: String, keyboard: String, controller: String) -> Label:
+	var label := _text(grid, 16, Tuning.TEXT_COLOR)
+	label.text = what
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_keys_line(grid, keyboard, 15)
+	_keys_line(grid, controller, 15)
+	return label
+
+
+## A line of text in which every word in [brackets] is drawn as a key cap.
+func _keys_line(box: Control, text: String, font_size: int) -> HBoxContainer:
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 5)
+	box.add_child(line)
+	for piece in key_pieces(text):
+		if piece[1]:
+			var cap := PanelContainer.new()
+			var style := StyleBoxFlat.new()
+			style.bg_color = Tuning.KEY_CAP_COLOR
+			style.set_corner_radius_all(5)
+			style.content_margin_left = 7
+			style.content_margin_right = 7
+			style.content_margin_top = 1
+			style.content_margin_bottom = 2
+			style.shadow_color = Color(0, 0, 0, 0.5)
+			style.shadow_offset = Vector2(0, 2)
+			cap.add_theme_stylebox_override("panel", style)
+			cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			line.add_child(cap)
+			var label := _text(cap, font_size, Tuning.KEY_CAP_TEXT_COLOR)
+			label.text = piece[0]
+		else:
+			var label := _text(line, font_size, Tuning.TEXT_COLOR)
+			label.text = piece[0]
+			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return line
+
+
+## Splits "Hold [Space] to steer" into [["Hold", false], ["Space", true], ["to steer", false]]:
+## the parts in brackets are key caps.
+static func key_pieces(text: String) -> Array:
+	var pieces := []
+	var rest := text
+	while rest != "":
+		var open := rest.find("[")
+		var close := rest.find("]", open)
+		if open < 0 or close < 0:
+			pieces.append([rest.strip_edges(), false])
+			break
+		if rest.substr(0, open).strip_edges() != "":
+			pieces.append([rest.substr(0, open).strip_edges(), false])
+		pieces.append([rest.substr(open + 1, close - open - 1), true])
+		rest = rest.substr(close + 1)
+	return pieces.filter(func(piece: Array) -> bool: return piece[0] != "")
 
 
 ## A dark rounded panel at a corner or edge of the screen. Returns the box to put things in.
@@ -219,6 +343,52 @@ func show_banner(text: String) -> void:
 
 func show_start() -> void:
 	_start.visible = true
+
+
+## The crew chosen on the start screen: how many disciples are in the boat
+## and how many of them are players (the players have the first seats). Each
+## seat card shows its sailor's colour and says Player, Computer or not aboard.
+func show_crew(disciples: int, players: int) -> void:
+	var people := []
+	var computer := []
+	for i in _crew_cards.size():
+		var style: StyleBoxFlat = _crew_cards[i][0]
+		var role: Label = _crew_cards[i][2]
+		var color: Color = Tuning.SAILOR_COLORS[i]
+		if i >= disciples:
+			role.text = Tuning.TEXT_ROLE_EMPTY
+			style.bg_color = Color(0, 0, 0, 0)
+			style.border_color = Tuning.EMPTY_SEAT_COLOR
+			_crew_cards[i][1].modulate = Tuning.EMPTY_SEAT_COLOR
+			role.modulate = Tuning.EMPTY_SEAT_COLOR
+			continue
+		_crew_cards[i][1].modulate = Color.WHITE
+		role.modulate = Color.WHITE
+		style.border_color = color
+		if i < players:
+			role.text = Tuning.TEXT_ROLE_PLAYER
+			style.bg_color = color.darkened(0.35)
+			people.append(Tuning.SAILOR_NAMES[i])
+		else:
+			role.text = Tuning.TEXT_ROLE_COMPUTER
+			style.bg_color = color.darkened(0.75)
+			computer.append(Tuning.SAILOR_NAMES[i])
+	_crew_size_text.text = Tuning.TEXT_CREW_SIZE % disciples
+	_crew_bots_text.text = Tuning.TEXT_CREW_BOTS % (disciples - players)
+	_crew_summary = "%s\n%s\n%s\n%s" % [_crew_size_text.text, _crew_bots_text.text,
+		Tuning.TEXT_CREW_PLAYERS % (", ".join(people) if people.size() > 0 else Tuning.TEXT_CREW_NOBODY),
+		Tuning.TEXT_CREW_BOT_NAMES % (", ".join(computer) if computer.size() > 0 else Tuning.TEXT_CREW_NOBODY)]
+
+
+## What the start screen says about the crew, as plain text (the seat cards
+## and the two counts), for the tests.
+func crew_text() -> String:
+	return _crew_summary
+
+
+## What one seat card on the start screen says, e.g. "Red: Player".
+func seat_card_text(seat: int) -> String:
+	return "%s: %s" % [_crew_cards[seat][1].text, _crew_cards[seat][2].text]
 
 
 func hide_start() -> void:
