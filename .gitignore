@@ -2,3 +2,4 @@
 *.import
 .audio_sources/
 __pycache__/
+build/

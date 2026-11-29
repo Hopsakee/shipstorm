@@ -37,6 +37,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   graphics and prints one line per game (how it ended, how long it took, how
   the water level developed). Use it to check balance after tuning changes.
 - Game: `godot --path .` from the repository folder.
+- Stand-alone builds: `./export.sh` makes `build/shipstorm.x86_64` (Linux and
+  Steam Deck) and `build/Shipstorm.exe` (Windows), plus a zip of each, then
+  checks the Linux build from the inside. Needs Godot's export templates for
+  4.7.2 installed once. Before building it marks every sound file "keep as is"
+  (`importer="keep"` in a generated, git-ignored `.import` note), because
+  otherwise Godot packs converted copies and the built game is silent.
 
 ## Where things are
 
@@ -78,6 +84,9 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   Run the three tools in this order: make_audio, fetch_recordings, make_voices.
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
+- `export_presets.cfg`: how Godot packs the Linux and Windows builds.
+- `tools/check_export.gd`: looks inside a finished build (run by `export.sh`
+  through the editor with `--main-pack`; finished builds cannot run scripts).
 
 ## Conventions
 
