@@ -132,6 +132,22 @@ static func acceleration(force: Vector2, mass: float) -> Vector2:
 	return force / mass
 
 
+## Law: conservation of momentum in a perfectly inelastic collision. Two
+## bodies that catch hold of each other move on together with
+## v = (m1 * v1 + m2 * v2) / (m1 + m2).
+static func shared_velocity(mass_a: float, velocity_a: Vector2, mass_b: float, velocity_b: Vector2) -> Vector2:
+	return (mass_a * velocity_a + mass_b * velocity_b) / (mass_a + mass_b)
+
+
+## Law: Coulomb friction for two bodies moving as one, where only one of them
+## grips the floor. A sailor holding a rolling jar: only the sailor's feet
+## press on the floor with friction, but gravity pulls on both. Per kilogram of
+## the pair the friction is grip * g_normal * m_feet / (m_feet + m_other), so it
+## works like a smaller grip for the pair. Returns that grip.
+static func shared_grip(grip: float, mass_on_feet: float, mass_other: float) -> float:
+	return grip * mass_on_feet / (mass_on_feet + mass_other)
+
+
 ## Geometry: a bucket dipped into shallow water takes its opening area times
 ## the water depth, and never more than a full bucket.
 static func scoop_volume(water_depth: float, bucket_area: float, bucket_volume: float) -> float:

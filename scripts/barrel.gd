@@ -7,7 +7,12 @@ extends "res://scripts/cargo.gd"
 ## (Newton's second law). Its weight presses on the ship wherever it is, so
 ## a barrel on the low side makes the lean worse. Pushed back to its home
 ## spot it is wedged in place, and a sailor can tie it down again.
-## The rolling is physics; the rope working loose is a game rule.
+## A player can also catch a rolling barrel by holding the button next to it:
+## sailor and barrel then move on together at the speed that conservation of
+## momentum gives, and the sailor carries it along until they let go or it is
+## back home. While a barrel is loose, a yellow ring on the floor shows where
+## it belongs.
+## The rolling and catching are physics; the rope working loose is a game rule.
 
 const Tuning = preload("res://scripts/tuning.gd")
 const Laws = preload("res://scripts/physics_laws.gd")
@@ -26,8 +31,13 @@ var deck_position := Vector2.ZERO
 var velocity := Vector2.ZERO
 var _turner: Node3D    # looks: turns the barrel to face the way it rolls
 var _roller: Node3D    # looks: spins the barrel as it rolls
+## The sailor who is holding it right now (null when nobody is).
+var holder = null
+## Where it is held, seen from the holder's feet.
+var hold_offset := Vector2.ZERO
 var _rope_ring: MeshInstance3D
 var _rope_material: StandardMaterial3D
+var _home_ring: MeshInstance3D
 
 
 func setup(home_spot: Vector2 = Tuning.BARREL_HOMES[0], rope_tightness := 1.0) -> void:
@@ -44,6 +54,9 @@ func setup(home_spot: Vector2 = Tuning.BARREL_HOMES[0], rope_tightness := 1.0) -
 	_rope_ring = Models.ring(self, Tuning.BARREL_RADIUS * 1.25, Tuning.BARREL_RADIUS * 1.5,
 		Tuning.ROPE_TIGHT_COLOR, Vector3(0.0, 0.04, 0.0))
 	_rope_material = _rope_ring.material_override
+	# Where it belongs: shown on the floor while it is loose.
+	_home_ring = Models.ring(self, Tuning.BARREL_RADIUS * Tuning.HOME_RING_SIZE,
+		Tuning.BARREL_RADIUS * (Tuning.HOME_RING_SIZE + Tuning.HOME_RING_WIDTH), Tuning.HOME_RING_COLOR, Vector3.ZERO)
 	_place(home)
 
 
@@ -79,8 +92,8 @@ func tighten(delta: float) -> void:
 ## is a list of directions (length 0..1) in which sailors touching the
 ## barrel are walking.
 func step(delta: float, ship_basis: Basis, pushes: Array) -> void:
-	if not loose:
-		return
+	if not loose or holder != null:
+		return   # tied down, or carried by a sailor (who moves it)
 	# Gravity as the barrel feels it on the leaning floor.
 	var gravity_local := ship_basis.transposed() * Vector3(0.0, -Tuning.GRAVITY, 0.0)
 	var pressing := -gravity_local.y
@@ -121,6 +134,42 @@ func step(delta: float, ship_basis: Basis, pushes: Array) -> void:
 		_place(home)
 
 
+## A sailor catches the rolling barrel. Momentum is conserved: sailor and
+## barrel move on together. Returns their shared speed (m/s, along the floor),
+## which the sailor takes over.
+func catch_by(sailor, sailor_velocity: Vector2, sailor_mass: float) -> Vector2:
+	holder = sailor
+	var apart: Vector2 = deck_position - sailor.deck_position
+	if apart.length() < 0.001:
+		apart = Vector2.UP
+	hold_offset = apart.normalized() * (Tuning.BARREL_RADIUS + Tuning.SAILOR_BODY_RADIUS)
+	velocity = Laws.shared_velocity(sailor_mass, sailor_velocity, mass, velocity)
+	return velocity
+
+
+## The holder has moved: the barrel goes along, at the holder's side. When it
+## gets back to its home spot it is wedged in place there (rope still slack),
+## and the holder lets go. Returns true at that moment.
+func carry(holder_spot: Vector2, holder_velocity: Vector2) -> bool:
+	velocity = holder_velocity
+	var spot := holder_spot + hold_offset
+	var limit := Sailor.walk_limit()
+	_place(Vector2(clampf(spot.x, -limit.x, limit.x), clampf(spot.y, -limit.y, limit.y)))
+	if deck_position.distance_to(home) <= Tuning.BARREL_HOME_RADIUS:
+		holder = null
+		loose = false
+		rope = Tuning.ROPE_AFTER_PUSH
+		velocity = Vector2.ZERO
+		_place(home)
+		return true
+	return false
+
+
+## The holder lets go: the barrel rolls on at the speed it was carried.
+func let_go() -> void:
+	holder = null
+
+
 ## Is a sailor at this spot close enough to push the barrel?
 func touches(spot: Vector2) -> bool:
 	return spot.distance_to(deck_position) <= Tuning.BARREL_RADIUS + Tuning.SAILOR_BODY_RADIUS \
@@ -139,4 +188,8 @@ func _process(delta: float) -> void:
 		_turner.rotation.y = atan2(velocity.x, velocity.y)
 		_roller.rotation.x += velocity.length() / Tuning.BARREL_RADIUS * delta
 	_rope_ring.visible = not loose
+	_home_ring.visible = loose
+	if loose:
+		_home_ring.position = Vector3(home.x - deck_position.x,
+			HullShape.inner_bottom_y(home.x) - position.y + 0.03, home.y - deck_position.y)
 	_rope_material.albedo_color = Tuning.ROPE_SLACK_COLOR.lerp(Tuning.ROPE_TIGHT_COLOR, rope)

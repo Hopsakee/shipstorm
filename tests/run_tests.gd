@@ -188,6 +188,7 @@ func _run() -> void:
 	await _crew_tests()
 	await _fish_tests()
 	await _look_tests()
+	await _handling_tests()
 
 	print("\n%s" % ("ALL TESTS PASSED" if _failures == 0 else "%d TEST(S) FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
@@ -1303,6 +1304,187 @@ func _surface_height_spread(ship: RigidBody3D) -> float:
 func _report(r: Dictionary) -> void:
 	print("  heel %+.6f degrees, pitch %+.6f degrees, draft %.4f m, displaced water %.3f kg" % [
 		r.heel, r.pitch, r.draft, r.displaced])
+
+
+## What a player's controller does, for scripted_controls.
+func _pad(move := Vector2.ZERO, action := false) -> Dictionary:
+	return {"move": move, "action": action, "wake": false, "steer": 0.0}
+
+
+## Puts every sailor but the first out of the way, at the bow.
+func _clear_deck(game) -> void:
+	for i in range(1, game.ship.sailors.size()):
+		game.ship.sailors[i].place(Vector2(-0.6 + 0.4 * i, -2.8))
+
+
+func _handling_tests() -> void:
+	var dt := 1.0 / Engine.physics_ticks_per_second
+	print("\nTEST 40: holding Esc (or Back on a controller) for %.1f s closes the game" % Tuning.QUIT_HOLD_SECONDS)
+	var game = _new_game()
+	game.allow_quit = false
+	await physics_frame
+	var esc := InputEventKey.new()
+	esc.physical_keycode = KEY_ESCAPE
+	esc.pressed = true
+	Input.parse_input_event(esc)
+	await _run_seconds(Tuning.QUIT_HOLD_SECONDS * 0.5)
+	_check("after holding Esc for %.2f s the game is still open, and says '%s'" % [
+		Tuning.QUIT_HOLD_SECONDS * 0.5, game.hud._banner.text], not game.quit_asked
+		and game.hud._banner.text.begins_with(Tuning.TEXT_QUITTING.split("%")[0]))
+	esc = esc.duplicate()
+	esc.pressed = false
+	Input.parse_input_event(esc)
+	await _run_seconds(0.2)
+	esc = esc.duplicate()
+	esc.pressed = true
+	Input.parse_input_event(esc)
+	await _run_seconds(Tuning.QUIT_HOLD_SECONDS * 0.6)
+	_check("letting go starts over: another short hold does not close it", not game.quit_asked)
+	await _run_seconds(Tuning.QUIT_HOLD_SECONDS * 0.6)
+	_check("holding on to %.1f s in all closes the game" % (Tuning.QUIT_HOLD_SECONDS * 1.2), game.quit_asked)
+	esc = esc.duplicate()
+	esc.pressed = false
+	Input.parse_input_event(esc)
+	game.free()
+	var help_rows := ""
+	for row in Tuning.TEXT_START_CONTROLS:
+		help_rows += " | ".join(row) + "\n"
+	_check("the start screen tells how to close the game", help_rows.contains("[Esc]") and help_rows.contains("[Back]"))
+	_check("the ending screen tells it too", Tuning.TEXT_PLAY_AGAIN.contains("Esc"))
+
+	print("\nTEST 41: a player can catch a rolling jar and carry it home instead of being bowled over")
+	var caught := Laws.shared_velocity(Tuning.SAILOR_MASS, Vector2.ZERO, Tuning.BARREL_MASS, Vector2(2.0, 0.0))
+	var by_hand := Tuning.BARREL_MASS * 2.0 / (Tuning.SAILOR_MASS + Tuning.BARREL_MASS)
+	_check("momentum is conserved: a standing %.0f kg sailor catching a %.0f kg jar at 2 m/s moves on with it at %.3f m/s (by hand %.3f)" % [
+		Tuning.SAILOR_MASS, Tuning.BARREL_MASS, caught.x, by_hand], absf(caught.x - by_hand) < 1e-6)
+	var lean := 16.0
+	var along := Vector2(Tuning.GRAVITY * sin(deg_to_rad(lean)), 0.0)
+	var pressing := Tuning.GRAVITY * cos(deg_to_rad(lean))
+	var alone: float = Laws.sliding_acceleration(along, pressing, Tuning.DECK_GRIP, Vector2.ZERO).x
+	var shared_grip: float = Laws.shared_grip(Tuning.DECK_GRIP, Tuning.SAILOR_MASS, Tuning.BARREL_MASS)
+	var with_jar: float = Laws.sliding_acceleration(along, pressing, shared_grip, Vector2.ZERO).x
+	var with_jar_by_hand := Tuning.GRAVITY * sin(deg_to_rad(lean)) - Tuning.DECK_GRIP * Tuning.SAILOR_MASS \
+		* Tuning.GRAVITY * cos(deg_to_rad(lean)) / (Tuning.SAILOR_MASS + Tuning.BARREL_MASS)
+	_check("on a deck leaning %.0f degrees a sailor alone stands firm, but holding a jar slips (%.3f m/s2, by hand %.3f): only the sailor's feet grip" % [
+		lean, with_jar, with_jar_by_hand], alone == 0.0 and with_jar > 0.0 and absf(with_jar - with_jar_by_hand) < 1e-6)
+
+	game = _new_game()
+	await physics_frame
+	_clear_deck(game)
+	var catcher = game.ship.sailors[0]
+	var jar = game.barrel
+	_check("a jar that is tied down shows no yellow ring", not jar._home_ring.visible)
+	catcher.place(jar.home + Vector2(0.0, 1.2))
+	jar.break_loose(Vector2.UP)
+	jar.velocity = Vector2(0.0, 2.0)   # rolling straight at the sailor (towards the stern)
+	jar._place(jar.home + Vector2(0.0, 0.7))
+	game.scripted_controls[0] = _pad(Vector2.ZERO, true)
+	await physics_frame
+	await physics_frame
+	_check("holding the button, the sailor catches the jar rolling at 2 m/s instead of being knocked over (knocked %.1f s)" % catcher.knocked_left,
+		jar.holder == catcher and catcher.knocked_left == 0.0)
+	_check("right after the catch they move on together at %.2f m/s (momentum shared, then the feet brake)" % jar.velocity.length(),
+		jar.velocity.length() < by_hand + 0.01 and jar.velocity.length() > 0.0)
+	_check("above the sailor's head: '%s'" % catcher.activity_text(), catcher.activity_text() == Tuning.TEXT_CARRYING)
+	await _run_seconds(0.5)
+	_check("held, the jar stays at the sailor's side (%.2f m apart)" % jar.deck_position.distance_to(catcher.deck_position),
+		absf(jar.deck_position.distance_to(catcher.deck_position) - (Tuning.BARREL_RADIUS + Tuning.SAILOR_BODY_RADIUS)) < 0.05)
+	await process_frame
+	var ring_spot: Vector3 = jar.position + jar._home_ring.position
+	_check("while it is loose a yellow ring on the floor shows where it belongs (%.2f m from its home spot)" % [
+		Vector2(ring_spot.x, ring_spot.z).distance_to(jar.home)], jar._home_ring.visible
+		and Vector2(ring_spot.x, ring_spot.z).distance_to(jar.home) < 0.01)
+	var walked := 0.0
+	while jar.loose and walked < 10.0:
+		var to_home: Vector2 = jar.home - jar.deck_position
+		game.scripted_controls[0] = _pad(to_home.normalized(), true)
+		await physics_frame
+		walked += dt
+	_check("walking it to the ring wedges it in place after %.1f s (rope still slack: %.0f%%)" % [walked, jar.rope * 100.0],
+		not jar.loose and jar.holder == null and jar.deck_position == jar.home)
+	game.scripted_controls[0] = _pad(Vector2.ZERO, true)
+	var tying := 0.0
+	while jar.rope < 1.0 and tying < 5.0:
+		await physics_frame
+		tying += dt
+	_check("keeping the button down ties that jar tight in %.1f s (the slackest jar in reach goes first)" % tying,
+		jar.rope >= 1.0 and not jar.loose)
+	game.scripted_controls[0] = _pad(Vector2.ZERO, false)
+	await _run_seconds(0.1)
+	_check("tied down, the yellow ring is gone", not jar._home_ring.visible)
+
+	catcher.place(Vector2(0.0, 0.6))   # mid-ship, well away from the jars' home spots
+	jar.break_loose(Vector2.UP)
+	jar.velocity = Vector2.ZERO
+	jar._place(catcher.deck_position + Vector2(0.0, -0.55))
+	game.scripted_controls[0] = _pad(Vector2.ZERO, false)
+	await physics_frame
+	await physics_frame
+	_check("next to a loose jar a player is told: '%s'" % catcher.activity_text(), catcher.activity_text() == Tuning.TEXT_HINT_GRAB)
+	game.scripted_controls[0] = _pad(Vector2.ZERO, true)
+	await physics_frame
+	game.scripted_controls[0] = _pad(Vector2(1.0, 0.0), true)
+	await _run_seconds(0.3)
+	game.scripted_controls[0] = _pad(Vector2.ZERO, false)
+	await physics_frame
+	var rolling_on: float = jar.velocity.length()
+	await physics_frame
+	_check("letting go while walking: the jar rolls on by itself at %.2f m/s" % rolling_on,
+		jar.holder == null and jar.loose and rolling_on > 1.0)
+	game.free()
+
+	game = _new_game(true)
+	await physics_frame
+	game.loosen_barrel()
+	var bot_held := false
+	for step in int(20.0 / dt):
+		await physics_frame
+		for one in game.barrels:
+			if one.holder != null:
+				bot_held = true
+	_check("bots still push jars home as before and never catch them (20 s with a loose jar)", not bot_held)
+	game.free()
+
+	print("\nTEST 42: the steering oar can be grabbed in a storm")
+	game = _new_game()
+	await physics_frame
+	var too_near := 0
+	for i in 300:
+		var leak = game.spawn_leak()
+		if leak.deck_position.distance_to(Tuning.WHEEL_SPOT) <= Tuning.LEAK_PATCH_REACH:
+			too_near += 1
+		game.ship.leaks.erase(leak)
+		leak.free()
+	_check("300 random leaks: none opens within patching reach (%.1f m) of the oar (%d did)" % [
+		Tuning.LEAK_PATCH_REACH, too_near], too_near == 0)
+	_clear_deck(game)
+	var helmsman = game.ship.sailors[0]
+	var side_leak = game.ship.add_leak(Tuning.WHEEL_SPOT + Vector2(-0.4, -0.75))
+	helmsman.place(Tuning.WHEEL_SPOT + Vector2(-0.15, -0.2))   # oar 0.25 m away, leak 0.6 m
+	game.scripted_controls[0] = _pad(Vector2.ZERO, true)
+	await physics_frame
+	_check("with a leak in reach too, the button takes the oar when the oar is closer (steering: %s)" % (helmsman.helm != null),
+		helmsman.helm != null and side_leak.patch_seconds == 0.0)
+	game.ship.leaks.erase(side_leak)
+	side_leak.free()
+	game.scripted_controls[0] = _pad(Vector2.ZERO, false)
+	await physics_frame
+	var far_spot: Vector2 = Tuning.WHEEL_SPOT + Vector2(-0.85, 0.0)
+	helmsman.place(far_spot)
+	helmsman.slide_velocity = Vector2.ZERO
+	game.scripted_controls[0] = _pad(Vector2.ZERO, true)
+	await physics_frame
+	_check("standing firm %.2f m from the oar is too far to grab it (reach %.1f m)" % [0.85, Tuning.WHEEL_REACH],
+		helmsman.helm == null)
+	game.scripted_controls[0] = _pad(Vector2.ZERO, false)
+	await physics_frame
+	helmsman.place(far_spot)
+	helmsman.slide_velocity = Vector2(-0.5, 0.0)
+	game.scripted_controls[0] = _pad(Vector2.ZERO, true)
+	await physics_frame
+	_check("slipping past at the same distance, the sailor lunges and grabs it (reach %.1f m)" % Tuning.WHEEL_LUNGE_REACH,
+		helmsman.helm != null and helmsman.slide_velocity == Vector2.ZERO)
+	game.free()
 
 
 func _check(what: String, ok: bool) -> void:
