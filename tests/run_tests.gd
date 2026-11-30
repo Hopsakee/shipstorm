@@ -188,6 +188,7 @@ func _run() -> void:
 	await _crew_tests()
 	await _fish_tests()
 	await _look_tests()
+	_export_tests()
 
 	print("\n%s" % ("ALL TESTS PASSED" if _failures == 0 else "%d TEST(S) FAILED" % _failures))
 	quit(1 if _failures > 0 else 0)
@@ -1303,6 +1304,61 @@ func _surface_height_spread(ship: RigidBody3D) -> float:
 func _report(r: Dictionary) -> void:
 	print("  heel %+.6f degrees, pitch %+.6f degrees, draft %.4f m, displaced water %.3f kg" % [
 		r.heel, r.pitch, r.draft, r.displaced])
+
+
+## The export settings (export_presets.cfg) say how Godot packs the game into
+## stand-alone programs for Linux and Windows. These checks read that file the
+## way Godot's packer does. (export.sh also checks a finished build from the
+## inside; that needs Godot's export templates, so it is not part of these tests.)
+func _export_tests() -> void:
+	print("\nTEST 39: the stand-alone Linux and Windows programs pack every sound and leave out the tests and tools")
+	var presets := ConfigFile.new()
+	_check("the export settings file exists and reads", presets.load("res://export_presets.cfg") == OK)
+	var sounds: Array = []
+	for file_name in DirAccess.get_files_at("res://audio"):
+		if file_name.get_extension() in ["wav", "ogg"]:
+			sounds.append("audio/" + file_name)
+	for wanted in [["Linux", "Linux"], ["Windows", "Windows Desktop"]]:
+		var section := ""
+		for candidate in presets.get_sections():
+			if presets.get_value(candidate, "name", "") == wanted[0]:
+				section = candidate
+		_check("there is a %s export" % wanted[0], section != "")
+		if section == "":
+			continue
+		_check("%s: it is made for %s" % [wanted[0], wanted[1]], presets.get_value(section, "platform", "") == wanted[1])
+		var include := _filter_list(presets.get_value(section, "include_filter", ""))
+		var exclude := _filter_list(presets.get_value(section, "exclude_filter", ""))
+		var left_out: Array = []
+		for sound in sounds:
+			if not _matches_any(sound, include) or _matches_any(sound, exclude):
+				left_out.append(sound)
+		_check("%s: all %d sound files are packed (left out: %s)" % [wanted[0], sounds.size(), left_out],
+			not sounds.is_empty() and left_out.is_empty())
+		_check("%s: the game scripts and scenes are not left out" % wanted[0],
+			not _matches_any("scripts/main.gd", exclude) and not _matches_any("scenes/main.tscn", exclude))
+		_check("%s: the tests and the tools are left out" % wanted[0],
+			_matches_any("tests/run_tests.gd", exclude) and _matches_any("tools/make_audio.py", exclude))
+		var options := section + ".options"
+		_check("%s: the whole game is inside the one program file" % wanted[0],
+			presets.get_value(options, "binary_format/embed_pck", false) == true)
+		_check("%s: it is built for ordinary 64-bit PCs (and the Steam Deck)" % wanted[0],
+			presets.get_value(options, "binary_format/architecture", "") == "x86_64")
+
+
+func _filter_list(text: String) -> Array:
+	var result: Array = []
+	for part in text.split(",", false):
+		if part.strip_edges() != "":
+			result.append(part.strip_edges())
+	return result
+
+
+func _matches_any(path: String, filters: Array) -> bool:
+	for filter in filters:
+		if path.matchn(filter) or ("res://" + path).matchn(filter):
+			return true
+	return false
 
 
 func _check(what: String, ok: bool) -> void:

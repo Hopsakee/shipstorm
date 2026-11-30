@@ -11,6 +11,33 @@ Needs Godot 4.7.2 stable (Linux).
 - Make all sound files again: `python3 tools/make_audio.py`, then `python3 tools/fetch_recordings.py`,
   then `python3 tools/make_voices.py` (need numpy, ffmpeg, onnxruntime and internet access)
 
+## Playing on other machines (no Godot needed)
+
+`./export.sh` builds the game into stand-alone programs in the folder `build/`:
+`shipstorm.x86_64` for Linux and the Steam Deck, `Shipstorm.exe` for Windows,
+and a zip of each. Each is one file with the whole game, sounds included,
+inside it. The script then starts the Linux build once without graphics to
+check that every sound and the game itself were packed. Building needs Godot's
+export templates, installed once on the building machine: in the editor,
+*Editor > Manage Export Templates > Download and Install*.
+
+- **Linux:** copy `Shipstorm-linux.zip` over, unzip it, double-click
+  `shipstorm.x86_64` (or start it from a terminal). If it does not start, make
+  it startable first: `chmod +x shipstorm.x86_64`.
+- **Windows:** copy `Shipstorm-windows.zip` over, unzip it, double-click
+  `Shipstorm.exe`. Windows warns about an unknown publisher the first time:
+  click *More info*, then *Run anyway*.
+- **Steam Deck:** switch to Desktop Mode, copy `Shipstorm-linux.zip` over
+  (USB stick, or download it from your cloud drive) and unzip it. Then in
+  Steam (still in Desktop Mode) choose *Games > Add a Non-Steam Game to My
+  Library*, *Browse*, and pick `shipstorm.x86_64`. Back in Game Mode it is in
+  your library under *Non-Steam*. Started this way, the Deck's own buttons
+  work as gamepad 1 (Red); extra controllers connected by Bluetooth or USB
+  become Green, Yellow and Purple.
+
+The other machine needs reasonably modern graphics with up-to-date drivers
+(Vulkan; most PCs from the last ten years, and the Steam Deck).
+
 ## Controls
 
 | What | Gamepad | Keyboard |
