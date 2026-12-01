@@ -49,6 +49,11 @@ for sound in audio/*.wav audio/*.ogg; do
 	printf '[remap]\n\nimporter="keep"\n' > "$sound.import"
 done
 
+# The same goes for the hull model: the game reads assets/hull.glb as it is.
+for model in assets/*.glb; do
+	printf '[remap]\n\nimporter="keep"\n' > "$model.import"
+done
+
 echo "== Preparing the project files"
 "$GODOT" --headless --path . --import
 

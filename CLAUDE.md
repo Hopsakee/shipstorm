@@ -51,6 +51,12 @@ is unclear, or you want to deviate from it, stop and ask the owner.
 - `scripts/hull_shape.gd`: the shape of the hull (geometry only, no forces).
 - `scripts/sea.gd`: the sea surface with its travelling wave.
 - `scripts/ship.gd`: the ship; adds up the forces and hands them to Godot.
+- `assets/hull.glb`: the look of the hull (planks, ribs, keel, posts, rail,
+  end decks, the dark line around it, and the invisible lid that keeps the
+  sea out of the inside). Made by `tools/blender/hull.py` from the sizes in
+  `tuning.gd`; do not edit it by hand. After changing a `HULL_` value, run
+  `blender -b --factory-startup --python tools/blender/hull.py` again. The
+  game reads the file as it is when it starts, like the sound files.
 - `scripts/sailor.gd`: one sailor walking in the ship.
 - `scripts/leak.gd`: one leak (a hole in the hull) and its patching.
 - `scripts/cargo.gd`, `scripts/barrel.gd`, `scripts/jesus.gd`: heavy things
@@ -82,6 +88,8 @@ is unclear, or you want to deviate from it, stop and ask the owner.
   checks that none is missing. `tools/chatterbox_runner.py` drives the model
   and `tools/voice_refs/` holds one short example clip per sailor.
   Run the three tools in this order: make_audio, fetch_recordings, make_voices.
+- `tools/screenshot.gd`: takes one picture of a fixed bot game, for comparing
+  looks before and after a change (how to run it is at the top of the file).
 - `tests/run_tests.gd`: the headless tests.
 - `tests/playtest.gd`: one bot-only game for `run_playtests.sh`.
 - `export_presets.cfg`: how Godot packs the Linux and Windows builds.
