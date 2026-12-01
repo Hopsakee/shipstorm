@@ -51,6 +51,7 @@ const HELM_HAND_REACH := 0.26        # m from the helmsman towards the hull side
 const HELM_HAND_APART := 0.16        # m between the helmsman's two hands on the handle (looks only)
 const HELM_FORK_ASTERN := 0.1        # m: the fork the oar rests in is this far astern of the helmsman (looks only)
 const WHEEL_REACH := 0.7             # m, how close a sailor must stand to hold the wheel
+const WHEEL_LUNGE_REACH := 1.0       # m: a sailor who is slipping can lunge for the wheel from this far
 
 # --- Storm: gets worse in clear steps -----------------------------------------------
 const STORM_STEP_SECONDS := 15.0 # the storm goes up one level this often
@@ -117,7 +118,7 @@ const BARREL_START_ROPES := [0.45, 1.0, 0.7]   # how tight each barrel's rope is
 const ROPE_WEAR_SECONDS := 45.0      # a freshly tied rope works loose in this many seconds of storm
 const ROPE_TIGHTEN_SECONDS := 2.0    # how long a sailor must hold the button to pull a slack rope tight
 const ROPE_AFTER_PUSH := 0.2         # how tight the rope is when a barrel has just been pushed back home
-const BARREL_TIE_REACH := 0.85       # m, how close a sailor must stand to tie a barrel down
+const BARREL_TIE_REACH := 1.0        # m, how close a sailor must stand to tie a barrel down (enough for one who has just carried it home)
 const BOT_TIE_BELOW := 0.3           # a bot goes to tie a barrel down when its rope is slacker than this
 const MAST_RADIUS := 0.12            # m: the mast is solid, sailors and barrels cannot pass through it
 const BARREL_HOME_RADIUS := 0.35     # m: pushed this close to home, it is chocked in place again
@@ -128,6 +129,9 @@ const BARREL_TOUCH_MARGIN := 0.1      # m of slack when deciding whether a sailo
 const BARREL_KNOCK_SPEED := 1.0       # m/s: a loose barrel rolling faster than this knocks over a sailor it hits
 const KNOCKED_SECONDS := 1.0         # how long a knocked-over sailor cannot do anything
 const BARREL_KICK_SPEED := 1.0       # m/s it gets when it breaks loose
+const HOME_RING_COLOR := Color(1.0, 0.85, 0.3)   # the ring on the floor that shows where a loose jar belongs
+const HOME_RING_SIZE := 1.15         # the home ring's size, in jar radii (inner edge)
+const HOME_RING_WIDTH := 0.4         # how wide the home ring is, in jar radii
 
 # --- Jesus -----------------------------------------------------------------------------
 const JESUS_MASS := 80.0             # kg
@@ -177,6 +181,7 @@ const SAILOR_START_SPACING := 1.0  # m between sailors along the centreline at t
 
 # --- Controls -----------------------------------------------------------------
 const STICK_DEADZONE := 0.25     # stick movement below this is ignored
+const QUIT_HOLD_SECONDS := 1.5   # hold Esc (keyboard) or Back (controller) this long to close the game
 
 # --- Looks (grey box) ---------------------------------------------------------
 const HULL_COLOR := Color(0.55, 0.55, 0.55)
@@ -329,7 +334,7 @@ const TEXT_CALM_TITLE := "\"Peace! Be still!\""
 const TEXT_CALM_BODY := "The wind dropped and the sea went completely calm.\nYou tried on your own for %s."
 const TEXT_SUNK_TITLE := "The ship went down..."
 const TEXT_SUNK_BODY := "You tried on your own for %s.\nThere was someone asleep in the stern. He is never angry to be woken."
-const TEXT_PLAY_AGAIN := "Press Enter or Start to play again"
+const TEXT_PLAY_AGAIN := "Press Enter or Start to play again\nHold Esc or Back to close the game"
 # What appears above a sailor's head while they work.
 const TEXT_WIND_SHIFT := "The wind shifts!"
 const TEXT_SAIL_START := "The storm is here. Take in the sail!"
@@ -342,6 +347,9 @@ const TEXT_KNOCKED := "Ouch!"
 const TEXT_SLIPPING := "Whoa!"
 const TEXT_TYING := "Tying it down %d%%"
 const TEXT_HINT_TIE := "Hold Space / A to tie it down"
+const TEXT_HINT_GRAB := "Hold Space / A to catch the jar"
+const TEXT_CARRYING := "Take it to the yellow ring"
+const TEXT_QUITTING := "Closing the game... %d%%"
 const TEXT_OVERBOARD := "Help! Man overboard!"
 const TEXT_CLIMBING := "Climbing back %d%%"
 const TEXT_RESCUING := "Pulling %s in!"
@@ -367,9 +375,10 @@ const TEXT_ROLE_COMPUTER := "Computer"
 const TEXT_ROLE_EMPTY := "not aboard"
 const TEXT_START_CONTROLS := [   # [what, keyboard, controller]
 	["Walk", "[Arrows] or [WASD]", "[Left stick]"],
-	["Patch, steer, take in the sail,\ntie a jar, pull in a mate", "Hold [Space]", "Hold [A]"],
+	["Patch, steer, take in the sail,\ncatch or tie a jar, pull in a mate", "Hold [Space]", "Hold [A]"],
 	["Bail (tap fast!)", "Tap [Space]", "Tap [A]"],
 	["Wake Jesus (stand next to him)", "Hold [Enter]", "Hold [Y]"],
+	["Close the game", "Hold [Esc]", "Hold [Back]"],
 ]
 const TEXT_START_PROMPT := "Press [Enter] or [Start] to begin"
 const TEXT_START_TRY := "Until then you can walk around and try the buttons."
