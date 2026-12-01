@@ -6,6 +6,7 @@ extends SceneTree
 ## that out of finished games.) It checks that:
 ##   - every sound file from the audio/ folder is there, the same size, and
 ##     can be played (opened as sound);
+##   - the hull model (assets/hull.glb) is there;
 ##   - the game itself starts, and its sound player finds the soundtrack, the
 ##     wind and the sailors' voices;
 ##   - the tests and the tools were left out.
@@ -51,6 +52,8 @@ func _run() -> void:
 	_check("the audio folder has sound files to pack (%d found)" % sounds, sounds > 0)
 	_check("every sound file is packed into the program (missing: %s)" % [missing], missing.is_empty())
 	_check("every packed sound file is whole and opens as sound (broken: %s)" % [broken], broken.is_empty())
+
+	_check("the hull model is packed into the program", FileAccess.file_exists("res://assets/hull.glb"))
 
 	var scene: PackedScene = load("res://scenes/main.tscn")
 	_check("the game scene is packed and loads", scene != null)

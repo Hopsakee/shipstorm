@@ -16,6 +16,7 @@ extends RigidBody3D
 ## stability formula.
 
 const Tuning = preload("res://scripts/tuning.gd")
+const HULL_MODEL_FILE := "res://assets/hull.glb"   # the hull's looks, made by tools/blender/hull.py
 const Laws = preload("res://scripts/physics_laws.gd")
 const HullShape = preload("res://scripts/hull_shape.gd")
 const Sailor = preload("res://scripts/sailor.gd")
@@ -96,7 +97,6 @@ func _init() -> void:
 	_build_rim_points()
 	_build_hull_model()
 	_build_water_surface_model()
-	_build_sea_mask()
 	set_crew(Tuning.SAILOR_COUNT)
 
 
@@ -570,70 +570,16 @@ func freeboard() -> float:
 	return lowest - Tuning.WATER_LEVEL
 
 
-## Grey-box model: the rounded hull skin plus a flat plate at the bow and stern.
+## Looks only: the hull, and everything that stands in it. The hull itself is a
+## model made in Blender (assets/hull.glb, built by tools/blender/hull.py from
+## the sizes in the tuning file): planks, ribs, keel, posts at bow and stern, a
+## rail, a small deck at each end and a dark line around it all. The pointed
+## ends beyond the straight hull push no water aside in the physics.
 func _build_hull_model() -> void:
-	var section := HullShape.outer_section_points()
 	var half_length: float = Tuning.HULL_LENGTH * 0.5
 	var half_beam := HullShape.half_beam()
-	var top := HullShape.top_y()
 	var end_top := HullShape.top_y_at(half_length)
-	var slices := 14
-	# The skin, drawn as planks in two alternating shades.
-	var planks := [SurfaceTool.new(), SurfaceTool.new()]
-	var dark := SurfaceTool.new()
-	for tool in planks + [dark]:
-		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in section.size() - 1:
-		var a := section[i]
-		var b := section[i + 1]
-		_add_quad(planks[i % 2], Vector3(a.x, a.y, -half_length), Vector3(b.x, b.y, -half_length),
-			Vector3(b.x, b.y, half_length), Vector3(a.x, a.y, half_length))
-		for end in [-1.0, 1.0]:
-			# Looks only: beyond each flat end of the hull the planks run together into a
-			# pointed prow, as on boats of the time. These points push no water aside in the physics.
-			var tip_z: float = end * (half_length + Tuning.PROW_LENGTH)
-			var tip_a := Vector3(0.0, lerpf(a.y, end_top + 0.15, 0.55), tip_z)
-			var tip_b := Vector3(0.0, lerpf(b.y, end_top + 0.15, 0.55), tip_z)
-			_add_quad(planks[i % 2], Vector3(a.x, a.y, end * half_length), Vector3(b.x, b.y, end * half_length), tip_b, tip_a)
-	# The top strake: the sides rise towards bow and stern (the sheer).
-	for j in slices:
-		var z0 := lerpf(-half_length, half_length, float(j) / slices)
-		var z1 := lerpf(-half_length, half_length, float(j + 1) / slices)
-		for side in [-1.0, 1.0]:
-			var x: float = side * half_beam
-			_add_quad(planks[1], Vector3(x, top, z0), Vector3(x, top, z1),
-				Vector3(x, HullShape.top_y_at(z1), z1), Vector3(x, HullShape.top_y_at(z0), z0))
-			# A dark rail along the edge.
-			_add_quad(dark, Vector3(x - 0.07, HullShape.top_y_at(z0) + 0.02, z0), Vector3(x + 0.07, HullShape.top_y_at(z0) + 0.02, z0),
-				Vector3(x + 0.07, HullShape.top_y_at(z1) + 0.02, z1), Vector3(x - 0.07, HullShape.top_y_at(z1) + 0.02, z1))
-	for end in [-1.0, 1.0]:
-		var z: float = end * half_length
-		var tip := Vector3(0.0, end_top + 0.15, end * (half_length + Tuning.PROW_LENGTH))
-		# The raised sides at the ends, a small deck over each prow, and a tall post at the tip.
-		_add_quad(planks[1], Vector3(-half_beam, top, z), Vector3(half_beam, top, z),
-			Vector3(half_beam, end_top, z), Vector3(-half_beam, end_top, z))
-		for side in [-1.0, 1.0]:
-			_add_quad(planks[1], Vector3(side * half_beam, top, z), Vector3(side * half_beam, end_top, z),
-				tip, Vector3(0.0, lerpf(top, end_top + 0.15, 0.55), tip.z))
-		_add_quad(dark, Vector3(-half_beam, end_top, z), Vector3(half_beam, end_top, z), tip, tip)
-		Models.rod(self, tip + Vector3(0.0, -0.9, 0.0), tip + Vector3(0.0, Tuning.STEM_POST_HEIGHT, end * 0.25),
-			0.07, Tuning.WOOD_DARK_COLOR)
-	var shades := [Tuning.WOOD_COLOR, Tuning.WOOD_LIGHT_COLOR]
-	for i in 2:
-		planks[i].generate_normals()
-		_add_mesh(planks[i].commit(), shades[i])
-	# Ribs across the inside of the hull bottom (the ones that keep the water from running along the ship).
-	var inner := HullShape.inner_section_points()
-	var rib_z := -HullShape.inner_half_length() + Tuning.RIB_SPACING * 0.5
-	while rib_z < HullShape.inner_half_length():
-		for i in inner.size() - 1:
-			var a := inner[i] + Vector2(0.0, 0.015)
-			var b := inner[i + 1] + Vector2(0.0, 0.015)
-			_add_quad(dark, Vector3(a.x, a.y, rib_z - 0.04), Vector3(b.x, b.y, rib_z - 0.04),
-				Vector3(b.x, b.y, rib_z + 0.04), Vector3(a.x, a.y, rib_z + 0.04))
-		rib_z += Tuning.RIB_SPACING
-	dark.generate_normals()
-	_add_mesh(dark.commit(), Tuning.WOOD_DARK_COLOR)
+	_load_hull_model()
 	# The mast with its furled sail, ropes to bow, stern and both sides, and an oil lamp.
 	# It weighs nothing in the physics, but it is solid: nobody walks through it.
 	var foot := Vector3(Tuning.MAST_SPOT.x, HullShape.inner_bottom_y(Tuning.MAST_SPOT.x), Tuning.MAST_SPOT.y)
@@ -675,6 +621,7 @@ func _build_hull_model() -> void:
 		var cloth_material := StandardMaterial3D.new()
 		cloth_material.albedo_color = cloth_shades[i]
 		cloth_material.roughness = 0.95
+		Models.toon(cloth_material)
 		cloth_material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		panel.material_override = cloth_material
 		_sail_pivot.add_child(panel)
@@ -690,35 +637,52 @@ func _build_hull_model() -> void:
 		Models.rod(self, Vector3(gear_x + 0.05, y, 0.9), Vector3(gear_x + 0.05, y, 3.0), 0.035, Tuning.WOOD_LIGHT_COLOR)
 
 
-func _add_mesh(mesh: Mesh, color: Color) -> void:
-	var instance := MeshInstance3D.new()
-	instance.mesh = mesh
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	material.roughness = 0.9
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	instance.material_override = material
-	add_child(instance)
+## Looks only: reads the hull model and gives each of its named colour slots a
+## colour from the tuning file. The file is read as it is when the game starts
+## (like the sound files), so it also works on a fresh copy of the project.
+func _load_hull_model() -> void:
+	var document := GLTFDocument.new()
+	var state := GLTFState.new()
+	if document.append_from_file(HULL_MODEL_FILE, state) != OK:
+		push_error("The hull model %s could not be read. Make it with tools/blender/hull.py." % HULL_MODEL_FILE)
+		return
+	var model := document.generate_scene(state)
+	add_child(model)
+	var colors := {"wood": Tuning.WOOD_COLOR, "wood_light": Tuning.WOOD_LIGHT_COLOR,
+		"wood_dark": Tuning.WOOD_DARK_COLOR, "outline": Tuning.OUTLINE_COLOR}
+	for part in model.find_children("*", "MeshInstance3D", true, false):
+		for surface in part.mesh.get_surface_count():
+			var slot: String = part.mesh.surface_get_material(surface).resource_name
+			if slot == "sea_lid":
+				part.set_surface_override_material(surface, _sea_mask_material())
+				part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
+			var material := StandardMaterial3D.new()
+			material.albedo_color = colors[slot]
+			if slot == "outline":
+				# The dark line: a slightly larger copy of the hull turned inside out. It is
+				# drawn without light and shade, only from the inside, and throws no shadow.
+				material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				material.cull_mode = BaseMaterial3D.CULL_BACK
+				part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				material.roughness = 0.9
+				material.cull_mode = BaseMaterial3D.CULL_DISABLED
+				Models.toon(material)
+			part.set_surface_override_material(surface, material)
 
 
-## Looks only: an invisible lid over the open top of the hull. It stops the
-## sea surface from being drawn inside the ship, where the hull keeps it out.
-func _build_sea_mask() -> void:
-	var tool := SurfaceTool.new()
-	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var x := HullShape.half_beam()
-	var z: float = Tuning.HULL_LENGTH * 0.5
-	var y := HullShape.top_y()
-	_add_quad(tool, Vector3(-x, y, -z), Vector3(x, y, -z), Vector3(x, y, z), Vector3(-x, y, z))
+## Looks only: the material of the invisible lid over the open top of the hull.
+## It stops the sea surface from being drawn inside the ship, where the hull
+## keeps it out. The lid itself is part of the hull model, so that it has
+## exactly the hull's outline, also in the curved ends.
+func _sea_mask_material() -> ShaderMaterial:
 	var shader := Shader.new()
 	shader.code = "shader_type spatial;\nrender_mode unshaded, cull_disabled, depth_draw_always;\nvoid fragment() { ALPHA = 0.0; }\n"
 	var material := ShaderMaterial.new()
 	material.shader = shader
 	material.render_priority = -1   # drawn just before the sea
-	var instance := MeshInstance3D.new()
-	instance.mesh = tool.commit()
-	instance.material_override = material
-	add_child(instance)
+	return material
 
 
 func _add_quad(tool: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> void:

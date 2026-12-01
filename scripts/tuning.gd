@@ -205,6 +205,32 @@ const MAST_HEIGHT := 5.2
 const RIB_SPACING := 0.7             # m between the ribs drawn across the hull bottom
 const PROW_LENGTH := 1.0             # m, looks only: how far the pointed bow and stern reach beyond the hull
 const STEM_POST_HEIGHT := 0.9        # m, looks only: the posts that rise at bow and stern
+# Looks only: how the hull model is built. Read by tools/blender/hull.py, which makes
+# assets/hull.glb. None of these change how the ship floats or what a sailor can do.
+const HULL_LOOK_STRAKES := 7            # planks on each side, counted from the keel up to the edge
+const HULL_LOOK_PLANK_LAP := 0.03       # m, how far the lower edge of each plank stands out over the plank below
+const HULL_LOOK_STATIONS := 10          # flat pieces along the straight part of the hull
+const HULL_LOOK_END_STATIONS := 6       # flat pieces along each curved end
+const HULL_LOOK_END_RISE := 0.7         # m, how far the bottom sweeps up at the tip of bow and stern
+const HULL_LOOK_END_FULLNESS := 0.6     # shape of the ends seen from above: 1 = round, lower = more pointed
+const HULL_LOOK_END_FLARE := 0.6        # how much narrower the bottom gets than the edge towards the tips (0 = not at all)
+const HULL_LOOK_RAIL_WIDTH := 0.16      # m, the rail lying on the hull's edge
+const HULL_LOOK_RAIL_HEIGHT := 0.08     # m
+const HULL_LOOK_WALE_SIZE := Vector2(0.05, 0.08)  # m, the thick band under the top plank: how far it stands out, how tall
+const HULL_LOOK_RIB_WIDTH := 0.08       # m, a rib measured along the ship
+const HULL_LOOK_RIB_THICKNESS := 0.05   # m, how far a rib stands out from the inside of the hull
+const HULL_LOOK_KEEL_WIDTH := 0.12      # m, the keel timber under the bottom
+const HULL_LOOK_KEEL_DEPTH := 0.08      # m
+const HULL_LOOK_POST_WIDTH := 0.14      # m, the posts at bow and stern, measured across the ship
+const HULL_LOOK_POST_DEPTH := 0.22      # m, the same posts measured along the ship
+const HULL_LOOK_POST_LEAN := 0.25       # m, how far the top of each post leans outward
+const HULL_LOOK_DECK_START := 0.45      # where each small deck begins, as a part of the curved end (0 = where the straight hull stops, 1 = the tip); further in and it hides the sleeper from the camera
+const HULL_LOOK_DECK_DROP := 0.14       # m, the small decks at bow and stern lie this far below the edge
+const HULL_LOOK_DECK_BEAM := 0.1        # m, the beam at the front of each small deck (square)
+const HULL_LOOK_OUTLINE := 0.06         # m, thickness of the dark line drawn around the hull
+const OUTLINE_COLOR := Color(0.05, 0.035, 0.03)  # the dark line around the hull and around everything in it: nearly black, a little warm
+const OUTLINE_THICKNESS := 0.02         # m, thickness of the dark line around the figures and the things in the boat
+const OUTLINE_MIN_SIZE := 0.08          # m: parts thinner than this (ropes, eyes) get no dark line, or they would turn into black blobs
 const TUNIC_SASH_COLOR := Color(0.85, 0.75, 0.55)
 const SANDAL_COLOR := Color(0.35, 0.22, 0.12)
 const JESUS_SASH_COLOR := Color(0.6, 0.12, 0.15)

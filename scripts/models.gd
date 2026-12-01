@@ -1,7 +1,8 @@
 extends RefCounted
 ## Looks only: builds the simple low-poly shapes of the game out of boxes,
-## balls and cylinders in flat colours, in the style of a fishing boat on the
-## Sea of Galilee in the first century: fishermen in tunics and head cloths,
+## balls and cylinders in flat colours, each with a dark line around it and
+## with light and shade in two flat steps, like a drawing. The style is a
+## fishing boat on the Sea of Galilee in the first century: fishermen in tunics and head cloths,
 ## clay storage jars, a steering oar, a mast with a furled square sail, nets
 ## and baskets. Nothing here affects the physics. Colours come from
 ## tuning.gd; the proportions of the little figures are set here.
@@ -13,18 +14,60 @@ static func _material(color: Color) -> StandardMaterial3D:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.roughness = 0.9
+	toon(material)
 	return material
 
 
+## Light and shade in two flat steps instead of a soft fade, as in a drawing.
+## This is a setting of Godot's ordinary material, not a special effect.
+static func toon(material: StandardMaterial3D) -> void:
+	material.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	material.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+
+
 static func _add(parent: Node3D, mesh: Mesh, color: Color, at: Vector3,
-		turned := Vector3.ZERO) -> MeshInstance3D:
+		turned := Vector3.ZERO, squash := Vector3.ONE) -> MeshInstance3D:
 	var part := MeshInstance3D.new()
 	part.mesh = mesh
 	part.material_override = _material(color)
 	part.position = at
 	part.rotation_degrees = turned
+	part.scale = squash
 	parent.add_child(part)
+	outline(part)
 	return part
+
+
+## The dark line around a part: the same shape once more, a little larger,
+## in one flat dark colour and drawn only from the inside, so that just its
+## rim shows around the part. No special drawing effect is used. Call it
+## again after changing a part's size; parts that are too thin get no line.
+static func outline(part: MeshInstance3D, shape: Mesh = null) -> void:
+	no_outline(part)
+	var size := part.mesh.get_aabb().size * part.scale.abs()
+	if minf(size.x, minf(size.y, size.z)) < Tuning.OUTLINE_MIN_SIZE:
+		return
+	var line := MeshInstance3D.new()
+	line.name = "Outline"
+	line.mesh = shape if shape != null else part.mesh
+	if shape == null:
+		# Larger by the line's thickness on every side, whatever the part's own stretch.
+		line.scale = Vector3.ONE + Vector3.ONE * 2.0 * Tuning.OUTLINE_THICKNESS / size
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Tuning.OUTLINE_COLOR
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_FRONT
+	line.material_override = material
+	line.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	part.add_child(line)
+
+
+## Takes the dark line off a part again (for things that give light).
+static func no_outline(part: MeshInstance3D) -> void:
+	var old := part.get_node_or_null("Outline")
+	if old != null:
+		part.remove_child(old)
+		old.free()
 
 
 static func ball(parent: Node3D, radius: float, color: Color, at: Vector3,
@@ -34,9 +77,7 @@ static func ball(parent: Node3D, radius: float, color: Color, at: Vector3,
 	mesh.height = radius * 2.0
 	mesh.radial_segments = 16
 	mesh.rings = 8
-	var part := _add(parent, mesh, color, at)
-	part.scale = squash
-	return part
+	return _add(parent, mesh, color, at, Vector3.ZERO, squash)
 
 
 static func tube(parent: Node3D, radius_top: float, radius_bottom: float, height: float,
@@ -61,7 +102,13 @@ static func ring(parent: Node3D, inner: float, outer: float, color: Color, at: V
 	var mesh := TorusMesh.new()
 	mesh.inner_radius = inner
 	mesh.outer_radius = outer
-	return _add(parent, mesh, color, at, turned)
+	var part := _add(parent, mesh, color, at, turned)
+	# A ring's line is a fatter ring, not a wider one: the hole must get smaller too.
+	var fatter := TorusMesh.new()
+	fatter.inner_radius = maxf(0.0, inner - Tuning.OUTLINE_THICKNESS)
+	fatter.outer_radius = outer + Tuning.OUTLINE_THICKNESS
+	outline(part, fatter)
+	return part
 
 
 ## A straight rod (a rope, a spar, an oar shaft) from one point to another.
@@ -95,8 +142,8 @@ static func person(tunic: Color, head_cloth := true) -> Node3D:
 	tube(figure, 0.245, 0.255, 0.05, Tuning.TUNIC_SASH_COLOR, Vector3(0.0, 0.62, 0.0))
 	for side in [-1.0, 1.0]:
 		# Legs and sandals below the hem.
-		tube(figure, 0.07, 0.07, 0.2, Tuning.SKIN_COLOR, Vector3(side * 0.11, 0.1, 0.0))
-		ball(figure, 0.09, Tuning.SANDAL_COLOR, Vector3(side * 0.11, 0.03, -0.05), Vector3(1.0, 0.45, 1.6))
+		tube(figure, 0.085, 0.085, 0.2, Tuning.SKIN_COLOR, Vector3(side * 0.11, 0.1, 0.0))
+		ball(figure, 0.1, Tuning.SANDAL_COLOR, Vector3(side * 0.11, 0.04, -0.05), Vector3(1.0, 0.5, 1.6))
 		# Short sleeves and bare arms. Each arm hangs from a shoulder joint
 		# ("LeftShoulder", "RightShoulder"), so a figure can reach for something.
 		ball(figure, 0.1, tunic, Vector3(side * 0.24, 0.88, 0.0))
@@ -106,7 +153,7 @@ static func person(tunic: Color, head_cloth := true) -> Node3D:
 		shoulder.rotation = arm_rest_rotation(side)
 		figure.add_child(shoulder)
 		var arm := CapsuleMesh.new()
-		arm.radius = 0.06
+		arm.radius = 0.075
 		arm.height = ARM_LENGTH
 		_add(shoulder, arm, Tuning.SKIN_COLOR, Vector3(0.0, -ARM_LENGTH * 0.5, 0.0))
 		# Eyes.
@@ -170,14 +217,15 @@ static func steering_oar(grip: Vector3) -> Array:
 	# Shaft from its top, through the fork, down into the water astern.
 	var blade_end := Vector3(0.75, -1.5, 2.1)
 	var top := -0.06 * blade_end
-	rod(swing, top, blade_end, 0.045, Tuning.WOOD_LIGHT_COLOR)
+	rod(swing, top, blade_end, 0.055, Tuning.WOOD_LIGHT_COLOR)
 	var blade := rod(swing, blade_end * 0.66, blade_end, 0.22, Tuning.WOOD_LIGHT_COLOR)
 	blade.scale = Vector3(1.0, 1.0, 0.18)
+	outline(blade)
 	# The tiller bar from the top of the shaft to the handle.
 	var handle := grip - swing.position
-	rod(swing, top, handle, 0.035, Tuning.WOOD_DARK_COLOR)
-	ball(swing, 0.045, Tuning.WOOD_DARK_COLOR, top)
-	ball(swing, 0.05, Tuning.WOOD_DARK_COLOR, handle)
+	rod(swing, top, handle, 0.045, Tuning.WOOD_DARK_COLOR)
+	ball(swing, 0.06, Tuning.WOOD_DARK_COLOR, top)
+	ball(swing, 0.06, Tuning.WOOD_DARK_COLOR, handle)
 	var glow_ring := ring(swing, 0.07, 0.12, Tuning.WHEEL_HELD_COLOR, handle,
 		Vector3(0.0, 0.0, 90.0))
 	var glow := StandardMaterial3D.new()
@@ -187,6 +235,7 @@ static func steering_oar(grip: Vector3) -> Array:
 	glow.emission_energy_multiplier = 2.0
 	glow_ring.material_override = glow
 	glow_ring.visible = false
+	no_outline(glow_ring)
 	return [root, swing, glow_ring]
 
 
@@ -195,10 +244,10 @@ static func steering_oar(grip: Vector3) -> Array:
 ## run to from the masthead.
 static func mast(height: float, stays: Array) -> Node3D:
 	var root := Node3D.new()
-	tube(root, 0.06, 0.11, height, Tuning.WOOD_DARK_COLOR, Vector3(0.0, height * 0.5, 0.0))
+	tube(root, 0.08, 0.13, height, Tuning.WOOD_DARK_COLOR, Vector3(0.0, height * 0.5, 0.0))
 	var yard_height := height * 0.84
 	var half: float = Tuning.SAIL_WIDTH * 0.5
-	rod(root, Vector3(-half - 0.25, yard_height + 0.1, 0.0), Vector3(half + 0.25, yard_height + 0.1, 0.0), 0.05, Tuning.WOOD_DARK_COLOR)
+	rod(root, Vector3(-half - 0.25, yard_height + 0.1, 0.0), Vector3(half + 0.25, yard_height + 0.1, 0.0), 0.065, Tuning.WOOD_DARK_COLOR)
 	# The sail, rolled up along the yard and tied with cords.
 	rod(root, Vector3(-half, yard_height - 0.07, 0.0), Vector3(half, yard_height - 0.07, 0.0), 0.13, Tuning.SAIL_COLOR)
 	for i in 6:
@@ -217,6 +266,7 @@ static func mast(height: float, stays: Array) -> Node3D:
 	glow.emission = Tuning.LANTERN_COLOR
 	glow.emission_energy_multiplier = 3.0
 	flame.material_override = glow
+	no_outline(flame)
 	var light := OmniLight3D.new()
 	light.light_color = Tuning.LANTERN_COLOR
 	light.light_energy = Tuning.LANTERN_LIGHT_ENERGY
@@ -270,9 +320,7 @@ static func dome(parent: Node3D, color: Color, squash: Vector3) -> MeshInstance3
 	mesh.is_hemisphere = true
 	mesh.radial_segments = 24
 	mesh.rings = 8
-	var part := _add(parent, mesh, color, Vector3.ZERO)
-	part.scale = squash
-	return part
+	return _add(parent, mesh, color, Vector3.ZERO, Vector3.ZERO, squash)
 
 
 ## The great fish. It faces forward (towards -z) and its middle point is the
@@ -290,6 +338,7 @@ static func great_fish(size: float) -> Array:
 	var stalk := tube(root, 0.02 * size, 0.1 * size, 0.38 * size, back, Vector3(0.0, 0.0, 0.74) * size,
 		Vector3(90.0, 0.0, 0.0))
 	stalk.scale = Vector3(0.6, 1.0, 1.0)
+	outline(stalk)
 	for side in [-1.0, 1.0]:
 		var lobe := ball(root, 1.0, back, Vector3(0.0, side * 0.085, 0.96) * size, Vector3(0.012, 0.13, 0.06) * size)
 		lobe.rotation_degrees.x = side * 28.0
