@@ -2,12 +2,13 @@ extends Node3D
 ## The game. It builds the scene (sea, ship, crew, barrel, wheel, Jesus,
 ## camera, weather, display, sound) and runs the rules: the storm grows in
 ## steps, leaks appear, the barrel breaks loose, sailors (players or bots)
-## walk, patch, bail, steer, push the barrel and may wake Jesus. The game
+## walk, patch, bail, steer, push or catch the barrel and may wake Jesus. The game
 ## ends calm when Jesus is woken, or gently when the ship goes down (a great
 ## fish then comes up and swallows it, as in the story of Jonah).
 ## On the start screen the players choose how many disciples are in the boat
 ## (1 to 4) and how many of those the computer plays. The players get the
 ## first seats (Red, then Green...), the computer the last ones.
+## Holding Esc (keyboard) or Back (controller) for a moment closes the game.
 ## All physics is in ship.gd and physics_laws.gd; this file is game rules.
 
 const Tuning = preload("res://scripts/tuning.gd")
@@ -36,6 +37,9 @@ var random_seed := 0           # 0 = different every time
 var sound_enabled := true
 var skip_intro := false        # true: no start screen, the storm begins at once
 var idle_seats: Array = []     # playtests: these sailors count as players who do nothing at all
+var scripted_controls := {}    # tests: seat number -> what that player's controller is doing
+var allow_quit := true         # tests: false, so holding Esc only notes the wish to close
+var quit_asked := false        # true once someone has held Esc or Back long enough
 var crew_size: int = Tuning.SAILOR_COUNT   # how many disciples are in the boat (1 to 4)
 var bot_count := -1            # how many of them the computer plays; -1 = every seat without a controller
 ## The crew chosen on the start screen, kept for "play again" (0 disciples = nothing chosen yet).
@@ -70,6 +74,7 @@ var _big_wave_warned := false
 var _base_amplitude := 0.0       # wave amplitude from the storm level alone
 var _burst_amplitude := 0.0      # extra amplitude from a set of big waves
 var _was_action: Array = []      # whether each sailor held the action button last step
+var _quit_held := 0.0            # seconds Esc or Back has been held, to close the game
 var _player_hauling := false     # was a player taking in the sail last step? Then a bot may come and help.
 var _steer_call_clock := 1000.0   # seconds since a bot last called for someone to steer
 var _shake := 0.0                # how hard the camera is shaking right now, in metres
@@ -328,6 +333,12 @@ func _crew_step(delta: float) -> void:
 		var is_bot := not _is_player(i)
 		var pressed_now: bool = controls["action"] and not _was_action[i]
 		_was_action[i] = controls["action"]
+		# A jar is held only while a player keeps the button down, aboard and on their feet.
+		var carried = _barrel_held_by(sailor)
+		if carried != null and (not controls["action"] or is_bot or not sailor.is_aboard()
+				or sailor.knocked_left > 0.0):
+			carried.let_go()
+			carried = null
 		if not sailor.is_aboard():
 			# In the water beside the ship: all this sailor can do is climb back.
 			holding.append(false)
@@ -340,20 +351,31 @@ func _crew_step(delta: float) -> void:
 			pressed_now = false
 		var here: Vector2 = sailor.deck_position
 		var near_leak := false
+		var nearest_leak := INF
 		for leak in ship.leaks:
+			nearest_leak = minf(nearest_leak, here.distance_to(leak.deck_position))
 			if here.distance_to(leak.deck_position) <= Tuning.LEAK_PATCH_REACH:
 				near_leak = true
-		var at_wheel: bool = here.distance_to(Tuning.WHEEL_SPOT) <= Tuning.WHEEL_REACH
-		var steering: bool = controls["action"] and not near_leak and at_wheel
+		# The steering oar. A sailor who is slipping can lunge for it from a bit
+		# further away. With a leak in reach too, the button takes whichever is closer.
+		var to_oar: float = here.distance_to(Tuning.WHEEL_SPOT)
+		var oar_reach: float = Tuning.WHEEL_LUNGE_REACH if sailor.slide_velocity != Vector2.ZERO \
+			else Tuning.WHEEL_REACH
+		var at_wheel: bool = to_oar <= oar_reach
+		var steering: bool = controls["action"] and at_wheel and to_oar < nearest_leak
+		if steering and carried != null:
+			carried.let_go()
+			carried = null
 		# What else can be done right here, in order of importance: pull a
 		# shipmate out of the water, tie down a barrel whose rope is not tight.
 		var swimmer = null
 		for mate in ship.sailors:
 			if not mate.is_aboard() and here.distance_to(mate.deck_position) <= Tuning.RESCUE_REACH:
 				swimmer = mate
-		var tie_barrel = null
+		var tie_barrel = null   # with several jars in reach, the slackest rope comes first
 		for barrel_here in barrels:
-			if barrel_here.in_reach(here) and barrel_here.rope < 1.0:
+			if barrel_here.in_reach(here) and barrel_here.rope < 1.0 \
+					and (tie_barrel == null or barrel_here.rope < tie_barrel.rope):
 				tie_barrel = barrel_here
 		var at_mast: bool = ship.sail_out > 0.0 and state == State.PLAYING \
 			and here.distance_to(Tuning.MAST_SPOT) <= Tuning.SAIL_REACH
@@ -379,10 +401,26 @@ func _crew_step(delta: float) -> void:
 			sailor.place(sailor.deck_position.move_toward(Tuning.WHEEL_SPOT, Tuning.SAILOR_WALK_SPEED * delta))
 			sailor.helm = _wheel_glow
 		else:
+			# A player holding the button next to a rolling jar catches it
+			# instead of being bowled over, and carries it along.
+			if carried == null and controls["action"] and not is_bot:
+				for rolling in barrels:
+					if rolling.loose and rolling.holder == null and rolling.touches(here):
+						sailor.slide_velocity = rolling.catch_by(sailor, sailor.slide_velocity, Tuning.SAILOR_MASS)
+						carried = rolling
+						break
+			var before: Vector2 = sailor.deck_position
 			sailor.walk(controls["move"], delta)
-			_slide_step(sailor, floor_pull, delta)
+			_slide_step(sailor, floor_pull, delta, carried.mass if carried != null else 0.0)
+			if carried != null:
+				busy = true
+				doing = Tuning.TEXT_CARRYING
+				if carried.carry(sailor.deck_position, (sailor.deck_position - before) / delta):
+					doing = ""   # home again: keep holding to tie it down
 			for barrel_i in barrels.size():
 				var rolling = barrels[barrel_i]
+				if carried != null or rolling.holder != null:
+					continue
 				if rolling.loose and rolling.touches(sailor.deck_position):
 					if controls["move"].length() > 0.1:
 						pushes[barrel_i].append(controls["move"].limit_length(1.0))
@@ -398,8 +436,8 @@ func _crew_step(delta: float) -> void:
 		if not sailor.is_aboard():
 			holding.append(false)
 			continue   # slid over the side just now
-		holding.append(controls["action"] and near_leak)
-		if controls["action"] and near_leak:
+		holding.append(controls["action"] and near_leak and not steering and carried == null)
+		if controls["action"] and near_leak and not steering and carried == null:
 			busy = true
 			var together := _patch_workers(here) > 0
 			doing = (Tuning.TEXT_PATCHING_TOGETHER if together else Tuning.TEXT_PATCHING) \
@@ -428,7 +466,7 @@ func _crew_step(delta: float) -> void:
 			if sailor.work_clock >= 0.6:
 				sailor.work_clock = 0.0
 				_sound("creak", 0.45)
-		if controls["action"] and near_leak and sailor.work_clock >= 0.4:
+		if controls["action"] and near_leak and not steering and carried == null and sailor.work_clock >= 0.4:
 			sailor.work_clock = 0.0
 			_sound("hammer", 0.7, 0.9 + 0.1 * i)
 		# Bailing: every press of the button is a scoop, so the faster you hit it
@@ -463,6 +501,8 @@ func _crew_step(delta: float) -> void:
 				doing = Tuning.TEXT_HINT_WHEEL
 			elif at_mast:
 				doing = Tuning.TEXT_HINT_SAIL
+			elif _catchable_barrel(here) != null:
+				doing = Tuning.TEXT_HINT_GRAB
 			elif tie_barrel != null:
 				doing = Tuning.TEXT_HINT_TIE
 			elif near_jesus:
@@ -518,6 +558,22 @@ func _overboard_step(index: int, pressed_now: bool, delta: float) -> void:
 		sailor.place(sailor.deck_position)
 
 
+## Holding Esc on the keyboard or Back (on a Steam Deck: the View button) on
+## any controller for a moment closes the game. Holding, not pressing, so a
+## knock against the button in the middle of a storm does not end it.
+func _quit_step(delta: float) -> void:
+	var held := Input.is_physical_key_pressed(KEY_ESCAPE)
+	for pad in Input.get_connected_joypads():
+		held = held or Input.is_joy_button_pressed(pad, JOY_BUTTON_BACK)
+	_quit_held = _quit_held + delta if held else 0.0
+	if held:
+		hud.show_banner(Tuning.TEXT_QUITTING % roundi(minf(_quit_held / Tuning.QUIT_HOLD_SECONDS, 1.0) * 100.0))
+	if _quit_held >= Tuning.QUIT_HOLD_SECONDS and not quit_asked:
+		quit_asked = true
+		if allow_quit:
+			get_tree().quit()
+
+
 ## Game rule: may a sailor scoop now? Holding the button gives one scoop per
 ## BAIL_SCOOP_SECONDS; a fresh press of the button already after BAIL_TAP_SECONDS.
 static func scoop_allowed(seconds_since_last_scoop: float, pressed_now: bool) -> bool:
@@ -527,10 +583,14 @@ static func scoop_allowed(seconds_since_last_scoop: float, pressed_now: bool) ->
 
 ## Slipping: on a deck that leans too far for the feet to grip, a sailor
 ## slides downhill (Coulomb friction) until the lean eases or the hull side stops them.
-func _slide_step(sailor, floor_pull: Vector3, delta: float) -> void:
+## `carried_mass` is a jar the sailor holds: gravity pulls on it too, but only
+## the sailor's feet grip, so a sailor with a jar slips sooner. (The jar's own
+## rolling resistance is small and left out.)
+func _slide_step(sailor, floor_pull: Vector3, delta: float, carried_mass := 0.0) -> void:
 	var before: Vector2 = sailor.slide_velocity
+	var grip: float = Laws.shared_grip(Tuning.DECK_GRIP, Tuning.SAILOR_MASS, carried_mass)
 	var change: Vector2 = Laws.sliding_acceleration(Vector2(floor_pull.x, floor_pull.y), floor_pull.z,
-		Tuning.DECK_GRIP, before) * delta
+		grip, before) * delta
 	var after := before + change
 	# Friction can stop a slide but never turns it round.
 	if before.length() > 0.0 and after.dot(before) <= 0.0:
@@ -670,6 +730,8 @@ func _controls(index: int, claims: Dictionary, delta: float) -> Dictionary:
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
 	if idle_seats.has(index):
 		return {"move": Vector2.ZERO, "action": false, "wake": false, "steer": 0.0}
+	if scripted_controls.has(index):
+		return scripted_controls[index]
 	var stick := _input_direction(index)
 	# The stick works as seen on screen; turn it into the ship's own directions.
 	var local: Vector3 = ship.global_transform.basis.transposed() * Vector3(stick.x, 0.0, stick.y)
@@ -732,11 +794,32 @@ func _shout_step(danger: float, delta: float) -> void:
 
 
 ## Makes a new leak at a random spot that the sailors can reach.
+## Game rule: a new leak opens at a random spot a sailor can reach, but never
+## within patching reach of the steering oar's spot, so that at the oar the
+## button always grabs the oar.
 func spawn_leak():
 	var limit := Sailor.walk_limit()
 	leaks_spawned += 1
-	return ship.add_leak(Vector2(_random.randf_range(-limit.x, limit.x),
-		_random.randf_range(-limit.y, limit.y)))
+	var spot := Tuning.WHEEL_SPOT
+	while spot.distance_to(Tuning.WHEEL_SPOT) <= Tuning.LEAK_PATCH_REACH:
+		spot = Vector2(_random.randf_range(-limit.x, limit.x), _random.randf_range(-limit.y, limit.y))
+	return ship.add_leak(spot)
+
+
+## The jar this sailor is holding, or null.
+func _barrel_held_by(sailor):
+	for one in barrels:
+		if one.holder == sailor:
+			return one
+	return null
+
+
+## A loose jar nobody holds that a sailor standing here could catch, or null.
+func _catchable_barrel(here: Vector2):
+	for one in barrels:
+		if one.loose and one.holder == null and one.touches(here):
+			return one
+	return null
 
 
 ## A set of big waves arrives now.
@@ -864,6 +947,7 @@ func details_text() -> String:
 
 
 func _process(delta: float) -> void:
+	_quit_step(delta)
 	var danger: float = ship.danger()
 	hud.show_state(danger, ship.water_danger(), ship.water_volume * 1000.0, storm_level, play_seconds,
 		ship.heading_error(), ship.sea.direction,

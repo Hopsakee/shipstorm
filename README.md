@@ -43,16 +43,18 @@ The other machine needs reasonably modern graphics with up-to-date drivers
 | What | Gamepad | Keyboard |
 |---|---|---|
 | Walk | left stick or d-pad | arrow keys or WASD |
-| Take in the sail at the mast, patch a leak (both faster with two), work the steering oar, tie down a jar, pull a shipmate out of the water | hold A | hold Space |
+| Take in the sail at the mast, patch a leak (both faster with two), work the steering oar, catch a rolling jar, tie down a jar, pull a shipmate out of the water | hold A | hold Space |
 | Bail: the faster you hit it, the faster it goes | hit A | hit Space |
 | Steer while holding the steering oar | stick left / right | left / right |
 | Climb back in after going overboard | hit A | hit Space |
 | Push a loose jar home | walk against it | walk against it |
+| Carry a loose jar home: catch it, walk it to the yellow ring, keep holding to tie it | hold A | hold Space |
 | Wake Jesus (stand next to him) | hold Y for 2 seconds | hold Enter for 2 seconds |
 | Start the game, play again after the ending | Start | Enter |
 | Take over the next sailor | | Tab |
 | Show or hide the controls | | H |
 | Show the physics numbers | | F1 |
+| Close the game | hold Back (Steam Deck: the View button) | hold Esc |
 
 On the start screen you choose the crew: keys 1 to 4 (or LB / RB) set how
 many disciples are in the boat, B (or X) sets how many of them the computer
